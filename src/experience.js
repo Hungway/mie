@@ -8,7 +8,7 @@
 //   way emits 'qualitychange' { id, auto: true }.
 // URL: ?meteor[=progress] keeps a shooting star on screen for stills (see meteors.js).
 import * as THREE from '../vendor/three.module.min.js';
-import { generateTree, GLYPHS, NOTE, CROWN, SCENES, SCENE_ATLAS, paintScenes } from './tree.js';
+import { generateTree, GLYPHS, NOTE, CROWN, SCENES, SCENE_ATLAS, SCENE_INK, paintScenes } from './tree.js';
 import { generateScenery, generateSkyStars, milkyWayFrame, magellanicDirs, SKY, FACING } from './scenery.js';
 import { Meteors } from './meteors.js';
 import { StarNames } from './starnames.js';
@@ -200,6 +200,7 @@ export class Experience {
       u_glyphs: { value: null },
       u_note: { value: null }, // the personal lantern's inscription (red: ink, green: heart)
       u_scenes: { value: null }, // the paintings on the tall lanterns (tree.js paintScenes)
+      u_sceneInk: { value: new Float32Array(SCENE_INK) }, // how much ink each scene keeps (LANTERN_FS)
       // the real sky (scenery.js): the Milky Way's frame, and the turn of the whole sky that sets
       // the tree's facing for the screen shape (see _updateSky)
       u_skyRot: { value: 0 },

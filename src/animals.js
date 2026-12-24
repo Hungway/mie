@@ -238,28 +238,110 @@ function gallopKeys(fore, sweep) {
 // footfalls in the stride: LH, RH, LF, RF (the near side, +z, is the horse's right)
 const GALLOP_OFF = { hn: 0.1, hf: 0.0, fn: 0.42, ff: 0.32 };
 const HORSE_V = 3.6; // nominal flight speed, rig units (withers heights) a second
-// Speed over the pass (fractions of the pass time, which stays as it was): in fast from the left,
-// easing down from HORSE_EASE[0] to [1] into a slow canter high over the tree (HORSE_EASE[4] of
-// the cruise), away again from [2], at full gallop by [3]. The stride keeps its rhythm (onHoof);
-// only its length follows the speed. HORSE_PROF: the path fraction over the pass (table).
-const HORSE_EASE = [0.1, 0.34, 0.6, 0.82, 0.12];
-const HORSE_PROF = (() => {
+// Speed over the pass, as a fraction of the pass time: in fast from the left, easing down from
+// HORSE_EASE[0] to [1] into a slower canter high over the tree (HORSE_EASE[3] of the cruise),
+// away again from [2], at full gallop by [3]. The stride keeps its rhythm (onHoof); only its
+// length follows the speed.
+// The dip is only as deep as the screen is narrow: on a phone held upright the pegasus truly
+// slows over the tree (the width it has to cross is small, so a slow pass still reads), but on a
+// wide screen (aspect >= 1: desktop, the car's landscape display) the same dip at the same speed
+// looked like it stopped mid-air. HORSE_DIP: slow speed as a share of the cruise, narrow and wide;
+// HORSE_DIP_ASPECT: the aspect range the share eases over (smooth, no step).
+const HORSE_EASE = [0.1, 0.34, 0.6, 0.82];
+const HORSE_DIP = [0.12, 0.9];
+const HORSE_DIP_ASPECT = [0.6, 1.0];
+// The profile for a given dip d (0..1): a table of the path fraction u over pass time tau, and
+// the speed (1 = the pass's mean). Built once per distinct d (the screen only changes on resize).
+const HORSE_PROFS = new Map();
+function horseProf(d) {
+  const key = Math.round(d * 1000);
+  let P = HORSE_PROFS.get(key);
+  if (P) return P;
   const n = 256;
-  const s = (t) => 1 - (1 - HORSE_EASE[4]) * smoothstep(HORSE_EASE[0], HORSE_EASE[1], t) * (1 - smoothstep(HORSE_EASE[2], HORSE_EASE[3], t));
+  const s = (t) => 1 - (1 - d) * smoothstep(HORSE_EASE[0], HORSE_EASE[1], t) * (1 - smoothstep(HORSE_EASE[2], HORSE_EASE[3], t));
   const u = new Float64Array(n + 1);
   for (let i = 1; i <= n; i++) u[i] = u[i - 1] + (s((i - 1) / n) + s(i / n)) / (2 * n);
   const mean = u[n];
   for (let i = 0; i <= n; i++) u[i] /= mean;
-  return { n, u, speed: (t) => s(clamp(t, 0, 1)) / mean };
-})();
-// Path fraction and speed (1 = the mean) at pass time tau (0..1), into out[0], out[1].
-function horseProfile(tau, out) {
-  const P = HORSE_PROF;
+  P = { n, u, speed: (t) => s(clamp(t, 0, 1)) / mean };
+  HORSE_PROFS.set(key, P);
+  return P;
+}
+// The dip (slow speed / cruise) for a camera aspect: HORSE_DIP[0] upright, HORSE_DIP[1] wide.
+function horseDip(aspect) {
+  return lerp(HORSE_DIP[0], HORSE_DIP[1], smoothstep(HORSE_DIP_ASPECT[0], HORSE_DIP_ASPECT[1], aspect));
+}
+// Path fraction and speed (1 = the pass's mean) at pass time tau (0..1), for the profile P,
+// into out[0], out[1].
+function horseProfile(P, tau, out) {
   const x = clamp(tau, 0, 1) * P.n;
   const i = Math.min(P.n - 1, Math.floor(x));
   out[0] = P.u[i] + (P.u[i + 1] - P.u[i]) * (x - i);
   out[1] = P.speed(tau);
   return out;
+}
+// The pegasus' pass is measured on screen, not in world units. In the rig's own frame the body
+// spans the tail's tip to the nose: in flight the tail streams back to about -1.6 (the dock sits
+// at -0.6, the hair 6 x 0.13 behind it) and the nose reaches 0.97. HORSE_BOX = [tail, nose] in
+// rig units, measured on the galloping horse.
+const HORSE_BOX = [-1.6, 0.97];
+// Screen time the pass should take, in seconds, upright and wide (eased over HORSE_DIP_ASPECT):
+// the upright phone's 440x956 reading (nose in to tail out, ~1.8 s), and a little longer on wide
+// screens, which are several times wider in the hand or on the desk: at the phone's screen time
+// the horse would look hurried there. 3 s (owner, round 7) is about 0.33 screen widths a second.
+const HORSE_SCREEN_T = [1.82, 3.0];
+// The pass is compressed if a screen's geometry would need longer: it must leave the frame this
+// many seconds before the goat comes on (GOAT_IN). The show's other times do not move.
+const HORSE_GAP = 0.3;
+// Seconds of show time the horse has to get across: HORSE_IN .. GOAT_IN - HORSE_GAP.
+const HORSE_SLOT = GOAT_IN - HORSE_GAP - HORSE_IN;
+// The pass time T (seconds; tau 0..1) for a plan, so that the pegasus is on screen (any part of
+// its body inside the frame) for HORSE_SCREEN_T. Its path is sampled through the profile and
+// projected: the nose (0.97 hsc ahead of the path point) enters at the left edge, the tail (1.6
+// hsc behind) leaves at the right. Never longer than the slot before the goat.
+function horsePassTime(p, cam) {
+  const P = p.prof;
+  const sc = p.hsc;
+  const run = new THREE.Vector3().subVectors(p.horseB, p.horseA);
+  const pos = new THREE.Vector3();
+  const q = new THREE.Vector3();
+  const h = [0, 0];
+  const N = 256;
+  // projected screen x (-1 left edge, +1 right edge) of the nose (off > 0) or tail (off < 0) at
+  // pass time tau: the path point plus the body offset along the heading
+  const edge = (tau, off) => {
+    horseProfile(P, tau, h);
+    const u = h[0];
+    pos.copy(p.horseA).addScaledVector(run, u).addScaledVector(p.up, p.horseArc * Math.sin(Math.PI * u));
+    pos.addScaledVector(p.right, off * sc);
+    q.copy(pos).project(cam);
+    return q.x;
+  };
+  let tauIn = 0;
+  let tauOut = 1;
+  let entered = false;
+  let prevNose = edge(0, HORSE_BOX[1]);
+  let prevTail = edge(0, HORSE_BOX[0]);
+  for (let i = 1; i <= N; i++) {
+    const tau = i / N;
+    const xn = edge(tau, HORSE_BOX[1]);
+    const xt = edge(tau, HORSE_BOX[0]);
+    if (!entered && xn > -1) {
+      const k = (-1 - prevNose) / Math.max(1e-9, xn - prevNose);
+      tauIn = clamp((i - 1 + k) / N, 0, 1);
+      entered = true;
+    }
+    if (entered && xt > 1) {
+      const k = (1 - prevTail) / Math.max(1e-9, xt - prevTail);
+      tauOut = clamp((i - 1 + k) / N, tauIn + 0.05, 1);
+      break;
+    }
+    prevNose = xn;
+    prevTail = xt;
+  }
+  const frac = Math.max(0.1, tauOut - tauIn);
+  const want = lerp(HORSE_SCREEN_T[0], HORSE_SCREEN_T[1], smoothstep(HORSE_DIP_ASPECT[0], HORSE_DIP_ASPECT[1], cam.aspect));
+  return Math.min(want / frac, HORSE_SLOT);
 }
 
 const GOAT_FORE = [[0.3, 0.74], [0.27, 0.52], [0.29, 0.28], [0.3, 0.0]];
@@ -1248,9 +1330,12 @@ export class Animals {
       goatX1: half * (portrait ? -0.42 : -0.36),
     };
     const p = this.plan;
-    // the horse flies at about its gallop speed (HORSE_V withers heights a second), so the pass
-    // takes longer on a wide screen; the stride sweep follows the real speed (_horse)
-    p.horseT = clamp(p.horseA.distanceTo(p.horseB) / (HORSE_V * hsc), 1.8, 3.4);
+    // The pegasus keeps the same screen time on every display: its flight speed follows the width
+    // it has to cross (the visible width at its own depth), so a narrow upright phone sees the
+    // same pass as a wide desktop or the car's landscape screen. The mid-pass dip follows the
+    // aspect (horseDip): deep on an upright phone, only a light easing on wide screens.
+    p.prof = horseProf(horseDip(cam.aspect));
+    p.horseT = horsePassTime(p, cam);
     p.horseV = null; // rig units / s for the gait; null: from the path
     // goat speed: cruise, then ease to a stop (v = v0 (1 - u)^2 while slowing)
     const T1 = GOAT_DECEL - GOAT_IN;
@@ -1311,12 +1396,12 @@ export class Animals {
       o.V = p.horseV;
       o.acc = 0;
     } else {
-      const pr = horseProfile(tau, this._h);
+      const pr = horseProfile(p.prof, tau, this._h);
       o.u = pr[0];
       o.kf = pr[1];
       const v0 = run.length() / p.horseT / sc;
       o.V = v0 * o.kf;
-      o.acc = (v0 * (HORSE_PROF.speed(tau + 0.01) - HORSE_PROF.speed(tau - 0.01))) / (0.02 * p.horseT);
+      o.acc = (v0 * (p.prof.speed(tau + 0.01) - p.prof.speed(tau - 0.01))) / (0.02 * p.horseT);
     }
     // heading along the path, nose up a little on the climb
     const dx = run.dot(p.right);

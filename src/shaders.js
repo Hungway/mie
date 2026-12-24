@@ -409,6 +409,7 @@ export const LANTERN_FS = /* glsl */ `
 uniform sampler2D u_glyphs;
 uniform sampler2D u_note;
 uniform sampler2D u_scenes;
+uniform float u_sceneInk[8]; // per-scene ink level (tree.js SCENE_INK)
 uniform float u_treeDim;
 varying vec3 vTop;
 varying vec3 vBot;
@@ -493,7 +494,18 @@ void main() {
     float lum = dot(col, vec3(0.3, 0.5, 0.2));
     col = mix(col, lum * vec3(0.46, 0.84, 0.68), (sc.b - hl) * 0.72 * detail);
     col = mix(col, lum * vec3(1.35, 0.42, 0.26), (sc.g - hl) * 0.85 * detail);
-    col = mix(col, col * vec3(0.035, 0.026, 0.02), sc.r * detail);
+    // a soft grey ink, each scene at its own level (tree.js SCENE_INK), so the darkest strokes of
+    // all eight read about as faintly as the single characters 安 and 宁
+    // (picked with constant indices: GLSL ES 1.00 cannot index a uniform array dynamically)
+    float inkK = u_sceneInk[0];
+    if (pid > 0.5) inkK = u_sceneInk[1];
+    if (pid > 1.5) inkK = u_sceneInk[2];
+    if (pid > 2.5) inkK = u_sceneInk[3];
+    if (pid > 3.5) inkK = u_sceneInk[4];
+    if (pid > 4.5) inkK = u_sceneInk[5];
+    if (pid > 5.5) inkK = u_sceneInk[6];
+    if (pid > 6.5) inkK = u_sceneInk[7];
+    col = mix(col, col * inkK * vec3(1.0, 0.89, 0.81), sc.r * detail);
     col = mix(col, max(col, lum * vec3(1.45, 1.38, 1.22) + 0.15), hl * detail);
   }
 
@@ -505,15 +517,16 @@ void main() {
   col = mix(col, col * 0.16, glyph * 0.92 * smoothstep(8.0, 18.0, vPx));
   if (vInfo.y > 7.5 && vInfo.y < 8.5) {
     // the personal lantern (tree.js NOTE): its column of characters down the middle (a 1:4
-    // texture), dense warm-brown brush ink and a heart in a soft rouge tint of the silk
+    // texture), a soft warm-brown brush ink (a faint wash, like the scenes) and a heart in a
+    // gentle rouge tint of the silk
     vec2 nh = vec2(0.13, 0.52);
     vec2 nq = q / (2.0 * nh) + 0.5;
     float inN = step(abs(q.x), nh.x) * step(abs(q.y), nh.y);
     vec3 nt = texture2D(u_note, vec2(nq.x, nq.y)).rgb * inN;
     float seen = smoothstep(10.0, 24.0, vPx);
-    // ink: a deep warm brown, scaled by the silk so it dims and flickers with the lantern
-    col = mix(col, col * vec3(0.028, 0.018, 0.011), nt.r * seen);
-    col = mix(col, col * vec3(0.78, 0.22, 0.3), nt.g * 0.9 * seen);
+    // ink: warm brown, scaled by the silk so it dims and flickers with the lantern
+    col = mix(col, col * vec3(0.36, 0.28, 0.23), nt.r * seen);
+    col = mix(col, col * vec3(0.92, 0.52, 0.56), nt.g * 0.8 * seen);
   }
 
   // caps, hook and tassel

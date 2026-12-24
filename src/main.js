@@ -15,9 +15,9 @@ const DEFAULT_CARD = {
   to: '亲爱的朱女士：',
   lines: [
     '这一树灯火，一盏一盏为你点亮。',
-    '愿我们都找到想要的自由，',
-    '做两阵并肩的风，',
-    '吹过山海，吹向没看过的雪山与星河。',
+    '愿我们终会找到自由，',
+    '做两阵并肩的风，吹过山海，',
+    '吹向没看过的雪山与星河',
   ],
   showLetter: true,
 };
@@ -25,6 +25,15 @@ const DEFAULT_CARD = {
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const body = document.body;
+// Classic (always shown) scrollbars take room; with them the panels keep a fixed 6px gutter (style.css).
+{
+  const probe = document.createElement('div');
+  probe.className = 'sb-probe';
+  probe.style.cssText = 'position:absolute;top:-99px;width:50px;height:50px;overflow:scroll;visibility:hidden';
+  body.appendChild(probe);
+  if (probe.offsetWidth - probe.clientWidth > 0) document.documentElement.classList.add('classic-scrollbars');
+  probe.remove();
+}
 
 // Saved choices. Storage can be blocked (private windows, strict settings); the page then just forgets.
 const store = {
@@ -47,11 +56,16 @@ const store = {
 
 // ---------- card text: defaults, then saved edits, then link parameters ----------
 const clean = (s, max) => [...String(s ?? '')].slice(0, max).join('');
+const OLD_LINES = '这一树灯火，一盏一盏为你点亮。|愿我们都找到想要的自由，|做两阵并肩的风，|吹过山海，吹向没看过的雪山与星河。';
 function loadCard() {
   let card = { ...DEFAULT_CARD, lines: [...DEFAULT_CARD.lines] };
   try {
     const saved = JSON.parse(store.get('glt.card') || 'null');
-    if (saved && typeof saved === 'object') card = { ...card, ...saved };
+    if (saved && typeof saved === 'object') {
+      // a card saved before round 7 still carries the old default letter: let the new default show
+      if (Array.isArray(saved.lines) && saved.lines.join('|') === OLD_LINES) delete saved.lines;
+      card = { ...card, ...saved };
+    }
   } catch {
     /* ignore broken storage */
   }
@@ -182,9 +196,17 @@ async function typeLetter(instant = false) {
   const texts = [card.to, ...lines];
   for (let r = 0; r < rows.length; r++) {
     rows[r].classList.add('caret');
+    // letter lines are typed into one span per clause: a long line that does not fit wraps after a
+    // comma, never in the middle of a clause (style.css .letter-lines span)
+    let seg = null;
     for (const ch of texts[r]) {
       if (token !== typingToken) return;
-      rows[r].textContent += ch;
+      if (r === 0) rows[r].textContent += ch;
+      else {
+        if (!seg) seg = rows[r].appendChild(document.createElement('span'));
+        seg.textContent += ch;
+        if (/[，、；：]/.test(ch)) seg = null;
+      }
       if (!instant) await new Promise((res) => setTimeout(res, /[，。、！？；：—]/.test(ch) ? 300 : 115));
     }
     if (!instant) await new Promise((res) => setTimeout(res, 360));
@@ -895,14 +917,14 @@ for (const [key, , id] of PARTS) {
     saveCard();
   });
 }
-// 星名: names of the stars and constellations on the sky (starnames.js), off by default
+// 星名: names of the stars and constellations on the sky (starnames.js), on by default (owner, round 7)
 const tgStars = $('tg-stars');
 const showStars = (on) => {
   exp.starNames.setOn(on);
   tgStars.setAttribute('aria-pressed', String(on));
   tgStars.textContent = on ? '显示' : '隐藏';
 };
-showStars(store.get('glt.stars') === '1' || params.has('stars'));
+showStars(store.get('glt.stars') !== '0' || params.has('stars'));
 tgStars.addEventListener('click', () => {
   foldOnPhone();
   showStars(!exp.starNames.on);

@@ -9,7 +9,7 @@
 // ('dev'), the worker caches nothing and the browser handles every request itself.
 
 // <stamp>
-const VERSION = 'd2477341d8';
+const VERSION = 'c57aee094b';
 const SHELL = [
   './',
   './favicon-32.png',

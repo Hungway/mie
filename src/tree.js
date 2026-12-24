@@ -540,6 +540,12 @@ export const SCENES = ['雷峰夕照', '断桥残雪', '三潭印月', '拱宸�
 const ROOMY = [0, 1, 2, 4, 7]; // scenes on three lanterns rather than two (assignScenes)
 export const SCENE_BASE = 9; // aT.z (the glyph slot) of a painted lantern: SCENE_BASE + scene
 export const SCENE_ATLAS = { size: 1024, cols: 4, rows: 2 };
+// How dark each scene's ink is (LANTERN_FS, one level per scene, in SCENES order): the ink is a
+// soft grey wash now, not near-black. Thin strokes blur into the silk at lantern size and need
+// darker ink than solid silhouettes, so each scene has its own level: the darkest strokes of every
+// painting (not their average) read about as dark as the strokes of 安 and 宁 on the real render
+// (tools/lanternink.mjs; owner round 7: "调到跟安字宁字差不多浅").
+export const SCENE_INK = [0.49, 0.49, 0.38, 0.48, 0.45, 0.5, 0.36, 0.39];
 
 // Gives each painted lantern a scene: every scene at least once, the same scene as far apart as
 // possible (no random numbers, so the tree itself is unchanged).

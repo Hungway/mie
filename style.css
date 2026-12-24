@@ -114,7 +114,7 @@ input, textarea {
 /* ---------- title ---------- */
 .title-block {
   position: fixed;
-  left: calc(7.2 * var(--vw));
+  left: calc(3.6 * var(--vw));
   top: calc(13 * var(--vh) + var(--safe-top));
   display: flex;
   align-items: flex-start;
@@ -165,7 +165,7 @@ input, textarea {
 .poem span + span { margin-right: 12px; }
 .poem {
   position: fixed;
-  left: calc(7.2 * var(--vw) + 6px);
+  left: calc(3.6 * var(--vw) + 6px);
   top: calc(13 * var(--vh) + clamp(38px, 4.4 * var(--vw), 64px) * 1.1 + 40px + var(--safe-top));
   writing-mode: vertical-rl;
   font-family: 'Noto Serif SC', 'Songti SC', serif;
@@ -198,7 +198,7 @@ body.revealed .poem { opacity: 1; transform: none; }
 /* ---------- letter ---------- */
 .letter {
   position: fixed;
-  right: calc(4.2 * var(--vw));
+  right: calc(2.1 * var(--vw));
   top: calc(29 * var(--vh));
   width: max-content;
   max-width: calc(32 * var(--vw));
@@ -217,7 +217,8 @@ body.panel-open .letter { opacity: 0; }
   font-size: 0.92em;
   min-height: 2.05em;
 }
-.letter-lines div { min-height: 2.05em; white-space: pre; }
+.letter-lines div { min-height: 2.05em; }
+.letter-lines span { display: inline-block; white-space: pre; }
 .caret::after {
   content: '';
   display: inline-block;
@@ -683,3 +684,18 @@ body.short-land .letter {
 }
 body.short-land .letter-to,
 body.short-land .letter-lines div { min-height: 1.8em; }
+
+/* ---------- scrollbars of the panels and the letter field ----------
+   Overlay scrollbars (iOS, macOS by default) are left alone. Classic ones (macOS set to always show
+   scroll bars, Windows, Android head units) would be a wide white bar and eat 15px of the 300px
+   panels: here they are a thin rounded thumb in the theme's line colour on no track, and main.js
+   adds .classic-scrollbars so the panels reserve the 6px gutter instead of squeezing the content. */
+.panel::-webkit-scrollbar, .music-pop::-webkit-scrollbar, .field textarea::-webkit-scrollbar, .sb-probe::-webkit-scrollbar { width: 6px; height: 6px; }
+.panel::-webkit-scrollbar-track, .music-pop::-webkit-scrollbar-track, .field textarea::-webkit-scrollbar-track { background: transparent; margin: 12px 0; }
+.panel::-webkit-scrollbar-thumb, .music-pop::-webkit-scrollbar-thumb, .field textarea::-webkit-scrollbar-thumb { background: var(--ui-line-strong) padding-box; border: 1px solid transparent; border-radius: 3px; }
+.panel::-webkit-scrollbar-thumb:hover, .music-pop::-webkit-scrollbar-thumb:hover { background: var(--ui-soft); }
+.panel::-webkit-scrollbar-corner, .field textarea::-webkit-scrollbar-corner { background: transparent; }
+@supports not selector(::-webkit-scrollbar) {
+  .panel, .music-pop, .field textarea { scrollbar-width: thin; scrollbar-color: var(--ui-line-strong) transparent; }
+}
+.classic-scrollbars .panel, .classic-scrollbars .music-pop { scrollbar-gutter: stable; padding-right: 8px; }
