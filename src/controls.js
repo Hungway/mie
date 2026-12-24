@@ -5,17 +5,25 @@
 // (the two always add up to the drag), so you can look up at the stars overhead. After about
 // 8 s without touching, a lifted gaze drifts back to the default view; resetLook() snaps back.
 //
+// One rule for up and down everywhere, as when grabbing the sky: the finger (or mouse) moving
+// down lifts the view (more sky), moving up lowers it (more ground, down to looking from above).
+//
 // Most drags mean "turn the tree", so looking up takes a clear intent. Each drag first travels
 // LOCK_PX and is then locked: mostly sideways (anything flatter than about 56Â°) only turns the
 // tree; only an upright drag moves the pitch. The pitch stops at the knee (the lowest camera),
-// and an upright drag must keep pushing up past it for LOOK_PULL of the screen height, against a
-// slight give, before the gaze starts to lift; let go earlier and it springs back. Inertia and
+// and an upright drag must keep pulling down past it for LOOK_PULL of the screen height, against
+// a slight give, before the gaze starts to lift; let go earlier and it springs back. Inertia and
 // pinching never lift the gaze.
 //
 // Once looking up, a new drag grabs the sky: the stars follow the finger both ways at once (finger
 // down lifts the gaze further, finger up brings it back down to the tree, sideways turns the sky
 // with the finger). Back at the knee the drag stops at the default view and look mode ends. The
-// drag that switched look mode on keeps its own direction until it lets go.
+// drag that switched look mode on grabs the sky from there on, so it keeps lifting the same way.
+//
+// Looking up with no tree in the picture (the page sets skyZoomable, see experience.js), a pinch
+// or the wheel zooms the sky itself: skyZoom scales tan(fov / 2) within skyZoomRange. With the
+// tree in view, or not looking up, they zoom the tree as always. The sky's zoom eases back as the
+// gaze comes down to the horizon, with the 8 s return and at resetLook().
 //
 // Taps are judged per finger: a finger that comes up within TAP_MS and never strayed TAP_PX from
 // where it went down is a tap at its own place, however many other fingers are down (so several
@@ -34,6 +42,8 @@ const UPRIGHT = 1.5; // |dy| > UPRIGHT * |dx| locks a drag as upright (about 56Â
 const LOOK_PULL = 0.28; // push past the knee, as a share of the screen height, to start looking up
 const GIVE = 0.05; // how far (radians) the pitch yields past the knee while pushing
 const GRAB = 1.0; // grabbing the sky: radians of gaze per screen height of drag (about 1.4x the view)
+const SKY_KEEP = [0.06, 0.36]; // gaze lift (radians) below which the sky's zoom is let go, fully at the low end
+const WHEEL_GAP = 300; // ms between wheel events that still count as one gesture (same target)
 const TAP_MS = 250;
 const TAP_PX = 10;
 
@@ -59,6 +69,12 @@ export class Orbit {
     this.taps = new Map(); // pointer id -> { x, y, t, far } for the tap test
     this.lookMode = false; // the gaze may go below the knee (looking up at the sky)
     this.drag = null; // the current one-finger drag: { sx, sy, lock: 'h' | 'v' | null, pull, mayLook, grab }
+    this.skyZoom = 1; // tan(fov / 2) against the normal view's (looking up only)
+    this.skyZoomRange = [0.3, 1.9];
+    this.skyZoomable = false; // set by the page: looking up and no tree in the picture
+    this.pinchSky = false; // the current pinch zooms the sky
+    this.skyZoomStart = 1;
+    this._wheel = { t: -Infinity, sky: false };
     this._bind();
   }
 
@@ -96,7 +112,10 @@ export class Orbit {
       if (tap && !tap.far && Math.hypot(x - tap.x, y - tap.y) > TAP_PX) tap.far = true;
       if (this.pointers.size >= 2) {
         const d = this._pinchDist();
-        if (this.pinchStart > 0) this.zoom = clamp(this.zoomStart * (this.pinchStart / d), 0.55, 1.8);
+        if (this.pinchStart > 0) {
+          if (this.pinchSky) this.skyZoom = clamp(this.skyZoomStart * (this.pinchStart / d), ...this.skyZoomRange);
+          else this.zoom = clamp(this.zoomStart * (this.pinchStart / d), 0.55, 1.8);
+        }
         return;
       }
       // the finger left over from a pinch starts a fresh drag that may not lift the gaze
@@ -136,7 +155,8 @@ export class Orbit {
         return;
       }
       this.vAz = 0;
-      this.vEl = my * k * 1.6;
+      // finger down lifts the view (the pitch goes down), as when grabbing the sky
+      this.vEl = -my * k * 1.6;
       this._dragPitch(g, my, this.vEl);
     });
     const up = (e) => {
@@ -155,15 +175,26 @@ export class Orbit {
       'wheel',
       (e) => {
         e.preventDefault();
-        this.zoom = clamp(this.zoom * Math.exp(e.deltaY * 0.0012), 0.55, 1.8);
+        // one wheel gesture keeps its target, so the tree coming into view while the sky widens
+        // does not switch it halfway
+        const now = performance.now();
+        const w = this._wheel;
+        if (now - w.t > WHEEL_GAP) w.sky = this.lookMode && this.skyZoomable;
+        w.t = now;
+        const f = Math.exp(e.deltaY * 0.0012);
+        if (w.sky && this.lookMode) this.skyZoom = clamp(this.skyZoom * f, ...this.skyZoomRange);
+        else this.zoom = clamp(this.zoom * f, 0.55, 1.8);
         this.idle = 0;
       },
       { passive: false }
     );
+    // Safari: a drag on the scene must never scroll or pull-to-refresh the page (touch-action:
+    // none on the canvas covers the rest). Pointer events still arrive.
+    el.addEventListener('touchmove', (e) => e.cancelable && e.preventDefault(), { passive: false });
   }
 
-  // An upright drag moves the pitch by d. Outside look mode the pitch stops at the knee; pushing
-  // on past it (finger moving up) builds `pull`, shown as a slight give, until it is long enough
+  // An upright drag moves the pitch by d. Outside look mode the pitch stops at the knee; pulling
+  // on past it (finger moving down) builds `pull`, shown as a slight give, until it is long enough
   // to switch look mode on.
   _dragPitch(g, dyPx, d) {
     if (this.lookMode) {
@@ -179,13 +210,15 @@ export class Orbit {
       // reaching the knee: only the rest of this move pushes past it
       dyPx *= 1 - Math.max(0, this.pitch - PITCH_KNEE) / -d;
     }
-    g.pull = Math.max(0, g.pull - dyPx);
+    g.pull = Math.max(0, g.pull + dyPx);
     this.vEl = 0;
     const need = LOOK_PULL * Math.max(1, this._viewH());
     if (g.mayLook && g.pull >= need) {
       // the pitch already sits at the end of the give; the gaze lifts from here on
       this.lookMode = true;
       g.pull = 0;
+      g.grab = true;
+      g.lock = 'grab';
       return;
     }
     this.pitch = PITCH_KNEE - GIVE * (1 - Math.exp(-g.pull / (need * 0.5)));
@@ -195,7 +228,8 @@ export class Orbit {
   // turn is widened by the gaze's altitude, so stars high up keep up with the finger too. Down to
   // the knee ends look mode; the drag then rests at the default view.
   _grabSky(mx, my) {
-    const r = GRAB / Math.max(1, this._viewH());
+    // (zoomed in, the sky turns less per pixel of drag, so the stars stay under the finger)
+    const r = (GRAB * this.skyZoom) / Math.max(1, this._viewH());
     const alt = this.look + this.elevation;
     this.vAz = (mx * r) / Math.max(0.4, Math.cos(alt));
     this.azimuth += this.vAz;
@@ -210,6 +244,9 @@ export class Orbit {
   _startPinch() {
     this.pinchStart = this._pinchDist();
     this.zoomStart = this.zoom;
+    this.skyZoomStart = this.skyZoom;
+    // decided when the pinch starts and kept to its end, so it never switches halfway
+    this.pinchSky = this.lookMode && this.skyZoomable;
   }
 
   // Height of the page's own frame in pixels (toView may turn the page a quarter).
@@ -254,9 +291,26 @@ export class Orbit {
       if (this.idle > LOOK_RETURN_AFTER && this.pitch < PITCH_HOME) {
         this.pitch += (PITCH_HOME - this.pitch) * (1 - Math.exp(-dt * 0.35));
       }
+      // the sky's zoom comes back with the 8 s return (a little ahead of the gaze)
+      if (this.idle > LOOK_RETURN_AFTER) this.skyZoom = Math.exp(Math.log(this.skyZoom) * Math.exp(-dt * 0.7));
     }
+    this._settleSkyZoom(dt);
     const target = this.baseDistance * this.zoom;
     this.distance += (target - this.distance) * (1 - Math.exp(-dt * 6));
+  }
+
+  // The sky's zoom only lives while looking up: as the gaze comes down to the horizon it is held
+  // within a range that closes to nothing, so the view widens back together with the drag (and
+  // does not jump back in when the gaze lifts again); out of look mode it eases home.
+  _settleSkyZoom(dt) {
+    if (this.skyZoom === 1) return;
+    let z = Math.log(this.skyZoom);
+    const t = clamp((this.look - SKY_KEEP[0]) / (SKY_KEEP[1] - SKY_KEEP[0]), 0, 1);
+    const room = t * t * (3 - 2 * t);
+    const [lo, hi] = this.skyZoomRange;
+    z = clamp(z, Math.log(lo) * room, Math.log(hi) * room);
+    if (!this.lookMode) z *= Math.exp(-dt * 5);
+    this.skyZoom = Math.abs(z) < 1e-4 ? 1 : Math.exp(z);
   }
 
   // Camera elevation and the gaze's lift (radians), from the pitch.
@@ -275,6 +329,8 @@ export class Orbit {
 
   // Back to the default view at once if the gaze is lifted (the fireworks show).
   resetLook() {
+    this.skyZoom = 1;
+    this.pinchSky = false;
     if (this.pitch < PITCH_HOME) {
       this.pitch = PITCH_HOME;
       this.vEl = 0;

@@ -59,6 +59,7 @@ uniform float u_diskIn;
 uniform float u_fade;
 uniform mat3 u_bandFrame;
 uniform float u_skyRot; // turns the whole sky about the vertical (the tree's facing, scenery.js FACING)
+uniform float u_skyMag; // the sky's zoom (experience.js): its sprites grow less than the view
 uniform vec3 u_pal[6];
 uniform vec3 u_lanTop[6];
 uniform vec4 u_pulse; // xyz origin, w age (seconds, <0 = off)
@@ -149,6 +150,7 @@ void main() {
   gl_Position = projectionMatrix * mv;
   float depth = -mv.z;
   float px = aB.x * u_pixelScale * u_sizeBoost / max(gl_Position.w, 0.1);
+  if (sky) px *= pow(u_skyMag, -0.5);
   float fade = 1.0;
   if (px < 1.5) {
     fade = (px / 1.5) * (px / 1.5);
@@ -347,7 +349,7 @@ uniform vec3 u_pal[6];
 uniform vec3 u_lanTop[6];
 uniform vec3 u_lanBot[6];
 attribute vec3 aScatter;
-attribute vec4 aT; // shape, colour group, glyph (-1 none), seed
+attribute vec4 aT; // shape, colour group, glyph (-1 none, 8 the personal one, 9+ a scene), seed
 varying vec3 vTop;
 varying vec3 vBot;
 varying vec3 vGold;
@@ -406,6 +408,7 @@ void main() {
 export const LANTERN_FS = /* glsl */ `
 uniform sampler2D u_glyphs;
 uniform sampler2D u_note;
+uniform sampler2D u_scenes;
 uniform float u_treeDim;
 varying vec3 vTop;
 varying vec3 vBot;
@@ -475,19 +478,23 @@ void main() {
     seam *= (1.0 - smoothstep(0.7, 0.98, abs(v))) * (1.0 - smoothstep(0.9, 1.0, abs(nx)));
     float panel = sin(3.14159 * fract(lon));
     col *= (1.0 - 0.4 * seam * detail) * mix(1.0, 0.9 + 0.1 * panel, detail);
-  } else if (vInfo.y < 7.5) {
-    // ink-wash mountains on the tall lanterns, with a small seal (not on the personal one)
-    float ph = vInfo.z * 40.0;
-    float m1 = 0.1 + 0.2 * sin(nx * 2.4 + ph) + 0.08 * sin(nx * 6.1 + ph * 1.7);
-    float m2 = -0.38 + 0.14 * sin(nx * 3.3 + ph * 0.6) + 0.05 * sin(nx * 9.0 + ph);
-    float a1 = m1 - v;
-    float a2 = m2 - v;
-    float i1 = clamp(a1 / max(fwidth(a1), 1e-4) + 0.5, 0.0, 1.0) * exp(-max(a1, 0.0) * 4.0) * 0.3;
-    float i2 = clamp(a2 / max(fwidth(a2), 1e-4) + 0.5, 0.0, 1.0) * exp(-max(a2, 0.0) * 2.5) * 0.55;
-    float ink = max(i1, i2) * smoothstep(-0.98, -0.8, v);
-    col *= 1.0 - ink * detail;
-    float seal = fill(sdBox(q - vec2(0.13, 0.33), vec2(0.034, 0.044), 0.006));
-    col = mix(col, vec3(1.3, 0.16, 0.08), seal * 0.85 * detail);
+  } else if (vInfo.y > 8.5) {
+    // a Hangzhou scene on the tall lanterns (tree.js SCENES, painted into u_scenes): ink, a warm and
+    // a cool wash scaled by the silk's own light, so they swing and flicker with it, then the
+    // highlights (moon, snow, sun) a little brighter than the silk
+    float xw = clamp(q.x / W, -1.0, 1.0);
+    float pu = clamp(0.5 + 0.5 * mix(xw, asin(xw) * 0.63662, 0.5), 0.0, 1.0);
+    float pt = clamp(0.5 + 0.5 * v, 0.0, 1.0);
+    float pid = vInfo.y - 9.0;
+    float pc = mod(pid, 4.0);
+    float pr = floor(pid / 4.0 + 0.01);
+    vec4 sc = texture2D(u_scenes, vec2((pc + pu) * 0.25, (1.0 - pr + pt) * 0.5));
+    float hl = min(sc.g, sc.b);
+    float lum = dot(col, vec3(0.3, 0.5, 0.2));
+    col = mix(col, lum * vec3(0.46, 0.84, 0.68), (sc.b - hl) * 0.72 * detail);
+    col = mix(col, lum * vec3(1.35, 0.42, 0.26), (sc.g - hl) * 0.85 * detail);
+    col = mix(col, col * vec3(0.035, 0.026, 0.02), sc.r * detail);
+    col = mix(col, max(col, lum * vec3(1.45, 1.38, 1.22) + 0.15), hl * detail);
   }
 
   // a calligraphy character on some lanterns
@@ -496,7 +503,7 @@ void main() {
   float inG = step(abs(q.x), gs) * step(abs(q.y), gs) * step(-0.5, vInfo.y) * step(vInfo.y, 7.5);
   float glyph = texture2D(u_glyphs, vec2((min(max(vInfo.y, 0.0), 7.0) + gq.x) / 8.0, gq.y)).a * inG;
   col = mix(col, col * 0.16, glyph * 0.92 * smoothstep(8.0, 18.0, vPx));
-  if (vInfo.y > 7.5) {
+  if (vInfo.y > 7.5 && vInfo.y < 8.5) {
     // the personal lantern (tree.js NOTE): its column of characters down the middle (a 1:4
     // texture), dense warm-brown brush ink and a heart in a soft rouge tint of the silk
     vec2 nh = vec2(0.13, 0.52);
@@ -578,6 +585,7 @@ uniform float u_fade;
 uniform float u_dpr;
 uniform float u_skyDim;
 uniform float u_skyRot;
+uniform float u_skyMag; // the sky's zoom (experience.js): the stars grow a little with it
 attribute vec3 aD; // world direction
 attribute float aM; // magnitude
 attribute vec3 aC;
@@ -592,7 +600,7 @@ void main() {
   gl_Position = projectionMatrix * mv;
   float flux = pow(2.512, -aM);
   // the core is ~0.2 of the sprite: about 6 css px wide for Sirius, 2.5 for the 2nd magnitude
-  gl_PointSize = clamp(10.0 + 11.0 * pow(flux, 0.45), 9.0, 32.0) * u_dpr;
+  gl_PointSize = clamp(10.0 + 11.0 * pow(flux, 0.45), 9.0, 32.0) * u_dpr * pow(u_skyMag, 0.3);
   float tw;
   if (aM < 0.0) {
     // Sirius scintillates: a quick, uneven shimmer

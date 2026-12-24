@@ -141,6 +141,21 @@ exp.on('introdone', () => sound.preloadRest());
 GESTURES.forEach((type) => window.addEventListener(type, unlock, GESTURE_OPTS));
 sound.unlock(false);
 if (sound.running) startMusicOnce();
+// 微信: a callback from its JS bridge may start sound the way a tap does, so the first touch is not
+// needed there. Same entry as a tap; if the context still waits, the hint stays and a tap finishes it.
+if (/MicroMessenger/i.test(navigator.userAgent)) {
+  const viaWeixin = () => {
+    try {
+      window.WeixinJSBridge.invoke('getNetworkType', {}, () => {
+        if (!musicStarted) unlock();
+      });
+    } catch {
+      /* no bridge after all: the tap still works */
+    }
+  };
+  if (window.WeixinJSBridge?.invoke) viaWeixin();
+  else document.addEventListener('WeixinJSBridgeReady', viaWeixin, { once: true });
+}
 
 // ---------- letter typing ----------
 let typingToken = 0;
@@ -198,7 +213,7 @@ exp.on('tap', () => {
 const rnd = (a, b) => a + Math.random() * (b - a);
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
 const level = (d) => Math.min(1, Math.max(0.14, Math.pow(20 / Math.max(d, 1), 1.15)));
-const BIG_SHELLS = /willow|brocade|palm|chrysanthemum|text|horsetail/;
+const BIG_SHELLS = /willow|brocade|palm|chrysanthemum|text|horsetail|jellyfish/;
 // Event delays are seconds from now; sound reaches us a little after the light.
 const when = (e, d = 0) => Math.max(0, (e.delay || 0) + Math.min(d / 240, 0.5));
 // far shells sound duller as well as softer (air takes the top off)
@@ -219,6 +234,7 @@ const FALL = {
   willow: { g: 0.95, at: 0.35, len: (l) => Math.min(l - 0.4, 4.6) },
   brocade: { g: 0.85, at: 0.3, len: (l) => Math.min(l - 0.4, 4.2) },
   horsetail: { g: 0.9, at: 0.55, len: (l) => Math.min(l - 0.5, 4.4) },
+  jellyfish: { g: 0.72, at: 0.6, len: (l) => Math.min(l - 0.8, 4.6) }, // 水母: the tentacles' soft fall
   palm: { g: 0.6, at: 0.3, len: (l) => Math.min(l * 0.7, 3.0) },
   chrysanthemum: { g: 0.32, at: 0.3, len: () => 2.2 },
   peony: { g: 0.18, at: 0.25, len: () => 1.5 },
@@ -476,6 +492,13 @@ function openOnly(which) {
   syncOpen();
 }
 btnSettings.addEventListener('click', () => openOnly(panelOpen() ? null : 'panel'));
+// A small phone (coarse pointer, short side under 600 px, the same test as 横屏 below): the panel
+// covers most of the picture there. Head units are coarse too but about 720 px short: a big screen.
+const smallPhone = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 600;
+// The panel folds away (its usual fade) so a change can be seen: after 星河散开 / 聚成灯树 / 重播开场
+// everywhere, after a 显示 / 隐藏 toggle only on a small phone; big screens keep it open to try more.
+const foldPanel = () => panelOpen() && openOnly(null);
+const foldOnPhone = () => smallPhone && foldPanel();
 btnMusic.addEventListener('click', () => openOnly(musicOpen() ? null : 'music'));
 
 // While one is open, a tap anywhere else only closes it: no firework, no tree pulse, no turn.
@@ -606,8 +629,12 @@ function setScatter(on) {
   b.textContent = on ? '聚成灯树' : '星河散开';
   exp.setScatter(on);
 }
-$('btn-scatter').addEventListener('click', (e) => setScatter(!e.currentTarget.classList.contains('active')));
+$('btn-scatter').addEventListener('click', (e) => {
+  foldPanel();
+  setScatter(!e.currentTarget.classList.contains('active'));
+});
 $('btn-replay').addEventListener('click', () => {
+  foldPanel();
   exp.replayIntro();
   if (sound.running) sound.startMusic(performance.now(), { fromStart: true });
 });
@@ -662,7 +689,7 @@ window.addEventListener('keydown', (e) => {
 // drawn at the landscape size, with drags and taps mapped into the turned frame (experience.js).
 // Turning the phone for real ends the turned page. Head units are landscape already: no button.
 const btnTurn = $('btn-turn');
-const isPhone = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 600;
+const isPhone = smallPhone;
 const turn = { locked: false, faked: false };
 // Phones on their side, turned or for real (short and wide): a compact layout in style.css
 // (body.short-land), and the scene moves the tree right to make room (experience.js).
@@ -752,6 +779,7 @@ inTitle.addEventListener('input', () => {
 });
 for (const [key, , id] of PARTS) {
   $(id).addEventListener('click', () => {
+    foldOnPhone();
     card[key] = !card[key];
     applyParts();
     fillFields();
@@ -767,6 +795,7 @@ const showStars = (on) => {
 };
 showStars(store.get('glt.stars') === '1' || params.has('stars'));
 tgStars.addEventListener('click', () => {
+  foldOnPhone();
   showStars(!exp.starNames.on);
   store.set('glt.stars', exp.starNames.on ? '1' : '0');
 });

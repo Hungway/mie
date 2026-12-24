@@ -8,7 +8,7 @@
 //   way emits 'qualitychange' { id, auto: true }.
 // URL: ?meteor[=progress] keeps a shooting star on screen for stills (see meteors.js).
 import * as THREE from 'three';
-import { generateTree, GLYPHS, NOTE, CROWN } from './tree.js';
+import { generateTree, GLYPHS, NOTE, CROWN, SCENES, SCENE_ATLAS, paintScenes } from './tree.js';
 import { generateScenery, generateSkyStars, milkyWayFrame, magellanicDirs, SKY, FACING } from './scenery.js';
 import { Meteors } from './meteors.js';
 import { StarNames } from './starnames.js';
@@ -41,6 +41,16 @@ const BASE_FOV = 40;
 const FLOOR_SEE = [0.3, 0.55];
 const WIDE_FOV = 64;
 const WIDE_EL = [0.3, 0.6];
+// Looking up with no tree in the picture, a pinch or the wheel zooms the sky (controls.js
+// skyZoom) between these fields of view (degrees): in, until the screen's shorter side spans
+// SKY_FOV[0] (an upright phone stops at about 26° tall, or it would see a 5° sliver); out, until
+// its height spans SKY_FOV[1]. The tree counts as in the picture while the crown's bounding
+// sphere (centre CROWN_C, radius CROWN_R) meets the view; it has to be clear by CROWN_R +
+// SKY_HYST to count as gone, so the choice does not flicker at the edge.
+const SKY_FOV = [12, 70];
+const CROWN_C = new THREE.Vector3(0, 6.4, 0);
+const CROWN_R = 5.6;
+const SKY_HYST = 0.8;
 
 export class Experience {
   constructor(canvas, opts = {}) {
@@ -79,6 +89,9 @@ export class Experience {
     if (this.params.has('az')) this.orbit.azimuth = Number(this.params.get('az'));
     if (this.params.has('el')) this.orbit.elevation = Number(this.params.get('el'));
     if (this.params.has('zoom')) this.orbit.zoom = Number(this.params.get('zoom'));
+    this._frustum = new THREE.Frustum(); // the tree-in-the-picture test (_updateSky)
+    this._crown = new THREE.Sphere(CROWN_C.clone(), CROWN_R);
+    this._pv = new THREE.Matrix4();
     this._homeEl = this.orbit.elevation; // the fireworks show eases back to this (stageCamera)
     this._stage = null;
 
@@ -164,11 +177,13 @@ export class Experience {
       u_pulse: { value: this.pulse },
       u_glyphs: { value: null },
       u_note: { value: null }, // the personal lantern's inscription (red: ink, green: heart)
+      u_scenes: { value: null }, // the paintings on the tall lanterns (tree.js paintScenes)
       // the real sky (scenery.js): the Milky Way's frame, and the turn of the whole sky that sets
       // the tree's facing for the screen shape (see _updateSky)
       u_skyRot: { value: 0 },
       u_bandFrame: { value: new THREE.Matrix3().set(...(([C, B, N]) => [C[0], B[0], N[0], C[1], B[1], N[1], C[2], B[2], N[2]])(milkyWayFrame())) },
       u_skyDim: { value: 1 },
+      u_skyMag: { value: 1 }, // the sky's zoom (>1 closer): star and dust sprites grow less than the view
       u_treeDim: { value: 1 }, // tree, threads and lanterns (the fireworks countdown dims them)
     };
   }
@@ -198,7 +213,34 @@ export class Experience {
     noteTex.magFilter = THREE.LinearFilter;
     noteTex.anisotropy = 4;
     this.u.u_note.value = noteTex;
+    // the Hangzhou scenes on the tall lanterns: painted a moment after the first frames (some tens
+    // of ms of canvas work), again once the brush font for their titles is in
+    // (u_scenes stays empty, so the silk is plain, until the first paint)
+    let sceneTex = null;
+    let sceneDue = 0;
+    const paintLater = () => {
+      clearTimeout(sceneDue);
+      sceneDue = setTimeout(() => requestAnimationFrame(() => {
+        if (!sceneTex) {
+          const sv = document.createElement('canvas');
+          sv.width = sv.height = SCENE_ATLAS.size;
+          sceneTex = new THREE.CanvasTexture(sv);
+          sceneTex.generateMipmaps = true;
+          sceneTex.minFilter = THREE.LinearMipmapLinearFilter;
+          sceneTex.magFilter = THREE.LinearFilter;
+          sceneTex.anisotropy = 4;
+        }
+        paintScenes(sceneTex.image.getContext('2d'));
+        sceneTex.needsUpdate = true;
+        this.u.u_scenes.value = sceneTex;
+      }), 120);
+    };
     const brush = (px) => `${px}px "Zhi Mang Xing", "Kaiti SC", "STKaiti", "KaiTi", serif`;
+    // the personal lantern has its own regular-script brush face (clearer at a glance)
+    const noteBrush = (px) => `${px}px "Ma Shan Zheng", "Kaiti SC", "STKaiti", "KaiTi", serif`;
+    // the characters are only written once their face is in (never a system font first, then a
+    // jump); without the font API, or if a face fails to load, they are written with what there is
+    const fontIn = { brush: !document.fonts?.load, note: !document.fonts?.load };
     const heart = (ctx, x, y, r) => {
       // two round lobes and a soft point
       ctx.beginPath();
@@ -217,14 +259,14 @@ export class Experience {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.font = brush(Math.round(cell * 0.8));
-      [...GLYPHS].forEach((ch, i) => ctx.fillText(ch, cell * (i + 0.5), cell * 0.53));
+      if (fontIn.brush) [...GLYPHS].forEach((ch, i) => ctx.fillText(ch, cell * (i + 0.5), cell * 0.53));
       tex.needsUpdate = true;
       const nc = nv.getContext('2d');
       nc.fillStyle = '#000';
       nc.fillRect(0, 0, nv.width, nv.height);
       nc.textAlign = 'center';
       nc.textBaseline = 'middle';
-      nc.font = brush(208);
+      nc.font = noteBrush(200);
       // a thin stroke under the fill thickens the brush lines, which are seen small
       nc.lineWidth = 12;
       nc.lineJoin = 'round';
@@ -234,7 +276,7 @@ export class Experience {
         if (ch === '♡') {
           nc.fillStyle = '#0f0';
           heart(nc, nv.width * 0.5, y + h * 0.5, 50);
-        } else {
+        } else if (fontIn.note) {
           nc.fillStyle = nc.strokeStyle = '#f00';
           nc.strokeText(ch, nv.width * 0.5, y + h * 0.53);
           nc.fillText(ch, nv.width * 0.5, y + h * 0.53);
@@ -242,23 +284,31 @@ export class Experience {
         y += h;
       }
       noteTex.needsUpdate = true;
+      if (fontIn.brush) paintLater();
     };
     draw();
     // The intro starts at load, so the brush font may arrive after the lanterns are lit: redraw
     // whenever it does. Its @font-face sheet may itself still be loading, so try again once the
     // fonts settle and once the page has loaded.
     if (!document.fonts?.load) return;
-    let done = false;
+    const want = { brush: ['96px "Zhi Mang Xing"', GLYPHS + SCENES.join('')], note: ['96px "Ma Shan Zheng"', NOTE.text.replace('♡', '')] };
     const tryFont = () => {
-      if (done) return;
-      document.fonts.load('96px "Zhi Mang Xing"', GLYPHS + NOTE.text.replace('♡', '')).then(
-        (faces) => {
-          if (done || !faces.length) return;
-          done = true;
-          draw();
-        },
-        () => {}
-      );
+      for (const k of Object.keys(want)) {
+        if (fontIn[k]) continue;
+        document.fonts.load(...want[k]).then(
+          (faces) => {
+            if (fontIn[k] || !faces.length) return;
+            fontIn[k] = true;
+            draw();
+          },
+          () => {
+            // the face failed to load: write with the system brush face rather than not at all
+            if (fontIn[k]) return;
+            fontIn[k] = true;
+            draw();
+          }
+        );
+      }
     };
     tryFont();
     document.fonts.ready.then(tryFont);
@@ -548,12 +598,28 @@ export class Experience {
     this.u.u_skyDim.value += (dim - this.u.u_skyDim.value) * (1 - Math.exp(-dt * 1.5));
     const el = this.orbit.elevation;
     this.u.u_floorSee.value = smoothstep(FLOOR_SEE[0], FLOOR_SEE[1], el);
-    const fov = this.portrait ? BASE_FOV + (WIDE_FOV - BASE_FOV) * smoothstep(WIDE_EL[0], WIDE_EL[1], el) : BASE_FOV;
+    let fov = this.portrait ? BASE_FOV + (WIDE_FOV - BASE_FOV) * smoothstep(WIDE_EL[0], WIDE_EL[1], el) : BASE_FOV;
+    {
+      const t0 = Math.tan(THREE.MathUtils.degToRad(BASE_FOV) / 2);
+      const tn = Math.tan(THREE.MathUtils.degToRad(SKY_FOV[0]) / 2) / Math.min(1, this.camera.aspect);
+      this.orbit.skyZoomRange = [tn / t0, Math.tan(THREE.MathUtils.degToRad(SKY_FOV[1]) / 2) / t0];
+    }
+    const sz = this.orbit.skyZoom;
+    if (sz !== 1) fov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(fov) / 2) * sz));
     if (Math.abs(fov - this.camera.fov) > 1e-3) {
       this.camera.fov = fov;
       this.camera.updateProjectionMatrix();
       this.u.u_pixelScale.value = this.u.u_res.value.y / (2 * Math.tan(THREE.MathUtils.degToRad(fov) / 2));
     }
+    this.u.u_skyMag.value = 1 / sz;
+    // is the tree in the picture? (only matters while looking up)
+    const o = this.orbit;
+    if (o.lookMode) {
+      this._pv.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
+      this._frustum.setFromProjectionMatrix(this._pv);
+      this._crown.radius = CROWN_R + (o.skyZoomable ? 0 : SKY_HYST);
+      o.skyZoomable = !this._frustum.intersectsSphere(this._crown);
+    } else o.skyZoomable = false;
     this.starNames.update(dt);
   }
 

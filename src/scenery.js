@@ -1,5 +1,5 @@
 // Galaxy floor of gold star dust, ripples, rising sparks, the night sky (background stars, the
-// Milky Way, a few famous stars) and far sky lanterns.
+// Milky Way, a few famous stars). (The far sky lanterns were removed in round 5.)
 //
 // The sky is the real one, fixed in the world: the bright stars and the Milky Way stand where
 // they stood on New Year's Eve 2027 (2027-02-05 21:00 Beijing time) at about 32° N, so turning
@@ -151,12 +151,8 @@ export function generateScenery({ seed = 1229, density = 1 } = {}) {
   bandDust(bandN, 1.3, 5.0);
   measure('milky-way', t0);
 
-  // Far sky lanterns (孔明灯) rising slowly, always well beyond the camera's reach.
-  for (let i = 0; i < 26; i++) {
-    const r = rng.range(80, 125);
-    const th = rng.range(0, Math.PI * 2);
-    push(Math.cos(th) * r, rng.range(0, 60), Math.sin(th) * r, KIND.SKYLANTERN, 5, rng.range(0.6, 1.0), rng.range(0.9, 1.5), 0, rng.range(0.3, 0.65));
-  }
+  // (The far sky lanterns, 孔明灯, were removed in round 5: the owner found the drifting orange
+  // dots read as neither stars nor lanterns. KIND.SKYLANTERN and its shader branch stay unused.)
 
   // ---- The sky below the horizon (seen only from high up, past the floor's rim): the southern
   // sky of that night at the same density as the sky above, the rest of the Milky Way (its bright

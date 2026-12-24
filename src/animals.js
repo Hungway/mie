@@ -144,8 +144,15 @@ function resolveBones(list) {
 
 // Horse: a slim, long-legged thoroughbred in side view, the head carried forward on an arched
 // neck (the 马踏飞燕 bearing). Legs: shoulder / hip, elbow / stifle, knee / hock, fetlock, hoof.
+// The hind leg is the horse's zigzag: the hip joint deep in the quarters, the femur forward and
+// down to the stifle under the flank, the long gaskin back and down to the hock (its point under
+// the point of buttock), the cannon near upright to the fetlock, the pastern forward to the hoof.
 const HORSE_FORE = [[0.44, 0.8], [0.33, 0.56], [0.35, 0.31], [0.35, 0.1], [0.39, 0.0]];
-const HORSE_HIND = [[-0.4, 0.84], [-0.3, 0.6], [-0.5, 0.36], [-0.47, 0.1], [-0.43, 0.0]];
+const HORSE_HIND = [[-0.48, 0.79], [-0.34, 0.565], [-0.53, 0.35], [-0.525, 0.105], [-0.48, 0.0]];
+// Reciprocal apparatus: a horse's stifle and hock flex and open together, so the hind leg is never
+// a straight post. One flexion f (0 = the most open the gallop takes it, 1 = folded) sets both
+// joints' inner angles (deg, piecewise linear through the keys).
+const HIND_FLEX = { f: [0, 0.3, 0.65, 1], stifle: [150, 130, 102, 80], hock: [160, 140, 100, 68] };
 const HORSE_TAIL = [[-0.6, 0.93], [-0.82, 0.985], [-1.08, 0.995], [-1.36, 0.955], [-1.66, 0.895]];
 const HORSE_BONES = resolveBones([
   ['hip', -1, [-0.4, 0.86], [0.02, 0.92]],
@@ -164,14 +171,18 @@ const HORSE_BONES = resolveBones([
 ]);
 // Barrel, neck and head in one outline, counter-clockwise from the point of the buttock: high
 // withers, a short back, deep chest, belly rising to the flank, small wedge head.
+// Behind: the croup slopes from its high point down to the tail root, the round buttock swells out
+// behind it, and the hamstrings curve down and forward into the gaskin; under the flank the fold
+// runs down to the stifle. The thigh and buttock below the hip joint ride on the femur (buildHorse).
 const HORSE_BODY = [
-  [-0.6, 0.945], [-0.5, 0.975], [-0.4, 0.985], [-0.3, 0.972], [-0.18, 0.953], [-0.04, 0.946], [0.1, 0.956],
+  [-0.6, 0.94], [-0.54, 0.965], [-0.46, 0.983], [-0.38, 0.99], [-0.3, 0.982], [-0.18, 0.958], [-0.04, 0.948], [0.1, 0.956],
   [0.2, 0.98], [0.27, 1.01], [0.33, 1.1], [0.4, 1.2], [0.47, 1.3], [0.54, 1.38], [0.6, 1.425], [0.645, 1.43],
   [0.684, 1.417], [0.727, 1.353], [0.77, 1.284], [0.808, 1.219], [0.839, 1.172], [0.851, 1.146],
   [0.843, 1.125], [0.817, 1.12], [0.778, 1.146], [0.735, 1.181], [0.705, 1.215], [0.675, 1.245],
   [0.655, 1.205], [0.62, 1.125], [0.585, 1.04], [0.55, 0.952], [0.525, 0.868], [0.5, 0.79], [0.47, 0.705],
-  [0.41, 0.63], [0.31, 0.56], [0.18, 0.538], [0.02, 0.552], [-0.14, 0.59], [-0.25, 0.632], [-0.33, 0.66],
-  [-0.42, 0.6], [-0.53, 0.585], [-0.6, 0.64], [-0.64, 0.72], [-0.66, 0.79], [-0.665, 0.85], [-0.645, 0.905],
+  [0.41, 0.63], [0.31, 0.56], [0.18, 0.538], [0.02, 0.552], [-0.12, 0.585], [-0.21, 0.615], [-0.27, 0.612],
+  [-0.31, 0.59], [-0.345, 0.545], [-0.4, 0.5], [-0.47, 0.5], [-0.53, 0.535], [-0.59, 0.585], [-0.64, 0.65],
+  [-0.672, 0.72], [-0.688, 0.79], [-0.685, 0.85], [-0.668, 0.895], [-0.638, 0.925],
 ];
 const HORSE_CREST = [[0.64, 1.43], [0.6, 1.425], [0.54, 1.38], [0.47, 1.3], [0.4, 1.2], [0.33, 1.1], [0.27, 1.01]];
 // Gallop (transverse, right lead, after Muybridge 1878): footfalls LH, RH, LF, RF, then one
@@ -185,11 +196,18 @@ const HORSE_CREST = [[0.64, 1.43], [0.6, 1.425], [0.54, 1.38], [0.47, 1.3], [0.4
 const GALLOP_DUTY = 0.3; // share of the stride a hoof is on the ground (real gallops: 0.25-0.35)
 const GALLOP_P = 0.45; // seconds per stride: 2.2 strides a second, a horse at a fast gallop
 const FORE_SWING = [[0.4, 0.14, 0.2, -150], [0.52, 0.26, 0.42, -178], [0.66, 0.5, 0.44, -132], [0.8, 0.16, 0.22, -78], [0.91, 0.07, 0.06, -60]];
-const HIND_SWING = [[0.42, -0.76, 0.2, -152], [0.55, -0.62, 0.36, -140], [0.7, -0.32, 0.36, -102], [0.85, 0.12, 0.17, -66], [0.93, 0.05, 0.05, -60]];
-// stance centres (hoof under the shoulder / a little behind the hip) and pastern angles at
-// touchdown, early and late stance (the fetlock sinks), lift-off (heel up, toe last)
-const FORE_STANCE = { c: 0.39, pa: [-62, -40, -50, -108] };
-const HIND_STANCE = { c: -0.42, pa: [-62, -45, -56, -114] };
+// The hind's keys are the poses of Muybridge's plates run through the leg (Rig.hind): after
+// lift-off the hoof flicks up and back with the leg still stretched (femur back, stifle 118 deg,
+// hock 123), folds under the buttock (93 / 86), swings forward folded under the belly (86 / 77),
+// opens and reaches out (120 / 126) and settles back onto the touchdown point (128 / 137).
+const HIND_SWING = [[0.42, -0.96, 0.13, -150], [0.55, -0.82, 0.23, -150], [0.7, -0.52, 0.22, -115], [0.85, 0.09, 0.12, -72], [0.93, 0.065, 0.07, -62]];
+// stance centres (hoof under the shoulder / a little behind the hip joint), the imaginary
+// ground's height and pastern angles at touchdown, early and late stance (the fetlock sinks),
+// lift-off (heel up, toe last). The hind's ground falls away through the stance, so the leg
+// lands bent (stifle 125 deg, hock 133), stays bent under the weight and stretches out behind
+// only at the push-off (150 / 160), the most open it gets.
+const FORE_STANCE = { c: 0.39, y: [0, 0, 0, 0.012], pa: [-62, -40, -50, -108] };
+const HIND_STANCE = { c: -0.5, y: [0.04, -0.01, -0.05, -0.085], pa: [-62, -45, -56, -114] };
 // Swing x keys: the first three are absolute, the last two relative to the touchdown point.
 function gallopKeys(fore, sweep) {
   const S = fore ? FORE_STANCE : HIND_STANCE;
@@ -197,14 +215,15 @@ function gallopKeys(fore, sweep) {
   const td = S.c + sweep / 2;
   const lo = S.c - sweep / 2;
   const d = GALLOP_DUTY;
+  const g = S.y;
   const keys = [
-    [0, td, 0, S.pa[0]],
-    [d / 3, td - sweep / 3, 0, S.pa[1]],
-    [(2 * d) / 3, td - (2 * sweep) / 3, 0, S.pa[2]],
-    [d, lo, 0.012, S.pa[3]],
+    [0, td, g[0], S.pa[0]],
+    [d / 3, td - sweep / 3, g[1], S.pa[1]],
+    [(2 * d) / 3, td - (2 * sweep) / 3, g[2], S.pa[2]],
+    [d, lo, g[3], S.pa[3]],
   ];
   sw.forEach(([psi, x, y, a], i) => keys.push([psi, i < 3 ? x : td + x, y, a]));
-  keys.push([1, td, 0, S.pa[0]]);
+  keys.push([1, td, g[0], S.pa[0]]);
   return keys;
 }
 // footfalls in the stride: LH, RH, LF, RF (the near side, +z, is the horse's right)
@@ -317,6 +336,57 @@ class Rig {
     const ky = jy + l1 * Math.sin(th1);
     this.setWorld(l, Math.atan2(ty - ky, tx - kx));
     if (p !== undefined) this.setWorld(p, pa);
+  }
+  // Hind leg [femur, tibia, cannon, pastern] with the reciprocal apparatus (HIND_FLEX): one
+  // flexion f bends stifle and hock together. The fetlock's distance from the hip joint gives f
+  // (the reach shrinks as f grows), its direction the femur's angle; out of reach, the leg stays
+  // at the nearest end of its range, still bent. (tx, ty) is the hoof, pa the pastern's angle.
+  hind(L, tx, ty, pa) {
+    const [u, m, l, p] = L.b;
+    const B = this.bones;
+    tx -= B[p].len * Math.cos(pa);
+    ty -= B[p].len * Math.sin(pa);
+    const J = this.pivot(u, this._b);
+    const dx = tx - J[0];
+    const dy = ty - J[1];
+    const d = Math.hypot(dx, dy);
+    const w = this._w || (this._w = [0, 0, 0, 0]);
+    let lo = 0;
+    let hi = 1;
+    for (let it = 0; it < 14; it++) {
+      const f = (lo + hi) / 2;
+      this._hindChain(L, f, w);
+      if (Math.hypot(w[0], w[1]) > d) lo = f;
+      else hi = f;
+    }
+    this._hindChain(L, (lo + hi) / 2, w);
+    const al = Math.atan2(dy, dx) - Math.atan2(w[1], w[0]);
+    this.setWorld(u, al);
+    this.setWorld(m, al + w[2]);
+    this.setWorld(l, al + w[3]);
+    this.setWorld(p, pa);
+  }
+  // The fetlock relative to the hip joint with the femur along +x, at flexion f: w[0..1]; the tibia's
+  // and cannon's angles relative to the femur: w[2], w[3].
+  _hindChain(L, f, w) {
+    const B = this.bones;
+    const F = HIND_FLEX;
+    let j = 0;
+    while (j < F.f.length - 2 && f > F.f[j + 1]) j++;
+    const k = clamp((f - F.f[j]) / (F.f[j + 1] - F.f[j]), 0, 1);
+    const deg = Math.PI / 180;
+    const st = lerp(F.stifle[j], F.stifle[j + 1], k) * deg;
+    const hk = lerp(F.hock[j], F.hock[j + 1], k) * deg;
+    const a1 = -(Math.PI - st); // the tibia turns back at the stifle
+    const a2 = a1 + (Math.PI - hk); // the cannon turns forward again at the hock
+    const l0 = B[L.b[0]].len;
+    const l1 = B[L.b[1]].len;
+    const l2 = B[L.b[2]].len;
+    w[0] = l0 + l1 * Math.cos(a1) + l2 * Math.cos(a2);
+    w[1] = l1 * Math.sin(a1) + l2 * Math.sin(a2);
+    w[2] = a1;
+    w[3] = a2;
+    return w;
   }
   hoof(L, out) {
     const last = L.b[L.b.length - 1];
@@ -539,7 +609,7 @@ function volumeShape(B, rig, poly, ids, o) {
     const top = o.top(x, y);
     const hw = o.halfW(x, y);
     const z = (B.r() < 0.5 ? -1 : 1) * hw * Math.sqrt(clamp(e / 0.09, 0, 1)) * Math.sqrt(B.r());
-    const [a, b, w] = bodySkin(rig.bones, ids, x, y);
+    const [a, b, w] = o.skin?.(x, y, z >= 0) || bodySkin(rig.bones, ids, x, y);
     const g = B.rand(o.gain[0], o.gain[1]) * (0.62 + 0.55 * rim) * (0.8 + 0.5 * top) * (z >= 0 ? 1 : 0.75);
     B.add(x, y, z, a, b, w, ROLE.body, B.rand(o.size[0], o.size[1]), g, 0, B.r() < 0.03);
     made++;
@@ -549,12 +619,16 @@ function volumeShape(B, rig, poly, ids, o) {
     const j = B.rand(-0.004, 0.006);
     const px = x - ty * j;
     const py = y + tx * j;
-    const [a, b, w] = bodySkin(rig.bones, ids, px, py);
+    const near = B.r() < 0.65;
+    const sk = o.skin?.(px, py, near);
+    const [a, b, w] = sk || bodySkin(rig.bones, ids, px, py);
     const top = o.top(px, py);
     // where a leg leaves the body the outline is the leg's, not a line across it
     let join = 1;
     for (const [ax, ay, bx, by, r] of o.joins || []) join = Math.min(join, smoothstep(r, r + 0.06, segDist(px, py, ax, ay, bx, by)));
-    B.add(px, py, B.rand(-0.03, 0.03), a, b, w, ROLE.rim, B.rand(o.size[0], o.size[1]) * 0.9, B.rand(0.75, 1.05) * o.rimGain * (0.7 + 0.5 * top) * (0.12 + 0.88 * join), 0, B.r() < 0.04);
+    // the far thigh's share of the outline a little dimmer, like the far side of the fill
+    const far = sk && !near ? 0.7 : 1;
+    B.add(px, py, B.rand(-0.03, 0.03), a, b, w, ROLE.rim, B.rand(o.size[0], o.size[1]) * 0.9, B.rand(0.75, 1.05) * o.rimGain * (0.7 + 0.5 * top) * (0.12 + 0.88 * join) * far, 0, B.r() < 0.04);
   });
 }
 
@@ -574,9 +648,12 @@ function limb(B, pts, radii, bones, parent, z, n, o) {
     const len = Math.hypot(bx - ax, by - ay) || 1;
     const nx = -(by - ay) / len;
     const ny = (bx - ax) / len;
-    const rad = lerp(radii[i - 1], radii[i], t);
     const edge = k % 4 === 0;
     const across = edge ? (B.r() < 0.5 ? -1 : 1) * B.rand(0.9, 1.0) : B.rand(-1, 1) * Math.sqrt(B.r());
+    // o.prof(segment, t) -> [front, back] half-widths (+n is the front of a downward bone), else a
+    // round tube from the radii
+    const pr = o.prof?.(i - 1, t);
+    const rad = pr ? pr[across > 0 ? 0 : 1] : lerp(radii[i - 1], radii[i], t);
     const x = ax + (bx - ax) * t + nx * rad * across;
     const y = ay + (by - ay) * t + ny * rad * across;
     const zz = z + rad * B.rand(-0.5, 0.5) * Math.sqrt(1 - across * across);
@@ -584,9 +661,10 @@ function limb(B, pts, radii, bones, parent, z, n, o) {
     let a = own;
     let b = own;
     let w = 0;
-    if (t < 0.2) {
+    const bl = o.blend?.[i - 1] ?? 0.2;
+    if (t < bl) {
       b = i - 2 >= 0 ? bones[i - 2] : parent;
-      w = 0.5 * (1 - t / 0.2);
+      w = 0.5 * (1 - t / bl);
     } else if (t > 0.8 && i < pts.length - 1) {
       b = bones[i];
       w = 0.5 * ((t - 0.8) / 0.2);
@@ -605,6 +683,20 @@ function limb(B, pts, radii, bones, parent, z, n, o) {
   }
 }
 
+// [front, back] half-widths of the horse's hind leg along segment seg (femur, tibia, cannon,
+// pastern) at t 0..1
+function hindProfile(seg, t) {
+  if (seg === 0) return [0.09, 0.11];
+  if (seg === 1) {
+    // behind, the hamstrings: the gaskin's back line runs on down from the buttock, near upright,
+    // to the point of the hock (a deep triangle in side view, not a stick under the quarters)
+    const back = t < 0.3 ? 0.2 : t < 0.85 ? lerp(0.2, 0.085, smoothstep(0.3, 0.85, t)) : lerp(0.085, 0.058, (t - 0.85) / 0.15);
+    return [lerp(0.078, 0.04, t), back];
+  }
+  if (seg === 2) return [lerp(0.036, 0.027, Math.min(1, t * 3)) + 0.008 * smoothstep(0.8, 1, t), lerp(0.055, 0.03, smoothstep(0, 0.3, t)) + 0.008 * smoothstep(0.8, 1, t)];
+  return [lerp(0.03, 0.038, t), lerp(0.032, 0.036, t)];
+}
+
 function buildHorse(density, seed) {
   const B = new Builder(seed);
   const rig = new Rig(HORSE_BONES);
@@ -616,10 +708,18 @@ function buildHorse(density, seed) {
   // leg roots (forearm top, gaskin top): the body outline fades out across them
   const joins = [
     [HORSE_FORE[1][0], HORSE_FORE[1][1], lerp(HORSE_FORE[1][0], HORSE_FORE[2][0], 0.4), lerp(HORSE_FORE[1][1], HORSE_FORE[2][1], 0.4), 0.075],
-    [HORSE_HIND[1][0], HORSE_HIND[1][1], lerp(HORSE_HIND[1][0], HORSE_HIND[2][0], 0.45), lerp(HORSE_HIND[1][1], HORSE_HIND[2][1], 0.45), 0.1],
+    [-0.345, 0.55, -0.48, 0.49, 0.045],
+    [-0.48, 0.49, -0.6, 0.6, 0.035],
   ];
+  // the thigh and the lower buttock (below the hip joint, behind the flank) move with the femur,
+  // the near side's with the near hind and the far side's with the far one; the croup and the top
+  // of the buttock stay on the pelvis, so the quarters stay one round form as the leg swings
+  const thigh = (x, y, near) => {
+    const wf = smoothstep(0.87, 0.68, y) * smoothstep(-0.15, -0.32, x);
+    return wf < 0.02 ? null : [near ? 13 : 17, 0, 1 - wf];
+  };
   // no inner contour lines: the light of the volume alone models the form
-  volumeShape(B, rig, HORSE_BODY, body, { fill: Math.round(5200 * density), rim: Math.round(1100 * Math.sqrt(density)), halfW, top, joins, size: [0.012, 0.02], gain: [0.34, 0.52], rimGain: 0.8 });
+  volumeShape(B, rig, HORSE_BODY, body, { fill: Math.round(5200 * density), rim: Math.round(1100 * Math.sqrt(density)), halfW, top, joins, skin: thigh, size: [0.012, 0.02], gain: [0.34, 0.52], rimGain: 0.8 });
   // ears, pricked forward; eye and nostril
   for (const z of [0.05, -0.05]) tube(B, [[0.65, 1.425], [0.66, 1.485], [0.672, 1.53]], [0.019, 0.013, 0.003], [4, 4], 4, z, Math.round(30 * density), { role: ROLE.rim, gain: z > 0 ? 1.2 : 0.6, size: [0.011, 0.016] });
   B.add(0.708, 1.352, 0.062, 4, 4, 0, ROLE.eye, 0.024, 1.15);
@@ -628,10 +728,17 @@ function buildHorse(density, seed) {
   // slim cannons, neat hooves.
   const legs = makeLegs(HORSE_BONES, [['fn', true, true, GALLOP_OFF.fn], ['ff', true, false, GALLOP_OFF.ff], ['hn', false, true, GALLOP_OFF.hn], ['hf', false, false, GALLOP_OFF.hf]]);
   for (const L of legs) {
-    const n = Math.round((L.near ? 900 : 640) * density);
+    const n = Math.round((L.near ? 900 : 640) * (L.fore ? 1 : 1.3) * density);
     const pts = [L.top, ...L.b.map((i) => HORSE_BONES[i][3])];
-    const radii = L.fore ? [0.085, 0.07, 0.036, 0.03, 0.036] : [0.12, 0.085, 0.04, 0.03, 0.036];
-    limb(B, pts, radii, L.b, L.fore ? 1 : 0, L.near ? LEG_Z : -LEG_Z, n, { gain: L.near ? 1 : 0.55, size: [0.011, 0.017], body: HORSE_BODY });
+    const radii = [0.085, 0.07, 0.036, 0.03, 0.036];
+    const o = { gain: L.near ? 1 : 0.55, size: [0.011, 0.017], body: HORSE_BODY };
+    if (!L.fore) {
+      // hind: the thigh inside the quarters; a strong gaskin, deep behind (the hamstrings run into
+      // it) and tapering to the hock, whose point stands out behind; the slim cannon, fetlock, hoof
+      o.prof = hindProfile;
+      o.blend = [0.2, 0.32, 0.22, 0.2];
+    }
+    limb(B, pts, radii, L.b, L.fore ? 1 : 0, L.near ? LEG_Z : -LEG_Z, n, o);
   }
   // mane: long strands streaming back off the crest in the wind of the gallop
   const strands = Math.round(56 * Math.sqrt(density));
@@ -1183,8 +1290,8 @@ export class Animals {
     const G = this._g3 || (this._g3 = [0, 0, 0]);
     for (const L of A.legs) {
       gait(A.keys[L.fore ? 0 : 1], frac(phi - L.off), G);
-      const au = (L.fore ? 0.8 : 0.7) * (G[0] - L.nx);
-      rig.leg(L, au, G[0], G[1], G[2]);
+      if (L.fore) rig.leg(L, 0.8 * (G[0] - L.nx), G[0], G[1], G[2]);
+      else rig.hind(L, G[0], G[1], G[2]);
     }
     // tail: streams out behind, lifting and dropping a little after the body, the wave running
     // back along it (follow-through)

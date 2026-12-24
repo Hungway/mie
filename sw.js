@@ -9,12 +9,13 @@
 // ('dev'), the worker caches nothing and the browser handles every request itself.
 
 // <stamp>
-const VERSION = 'aa9b1accac';
+const VERSION = 'ddde238a13';
 const SHELL = [
   './',
   './favicon.svg',
   './fonts/fonts-more.css',
   './fonts/fonts.css',
+  './fonts/mashanzheng-note.woff2',
   './fonts/notoserif400-fixed.woff2',
   './fonts/notoserif600-core.woff2',
   './fonts/notoserif600-first.woff2',

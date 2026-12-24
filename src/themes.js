@@ -14,8 +14,9 @@
 //   fireworks     star colours of the shells, most used first (main hue and white up front;
 //                 the show picks them by index, so keep seven)
 //   fireworkTone  colours of the shells that have their own look (willow, brocade, palm, glitter
-//                 residue, rockets, the strobe), the white partner, the gold accent and how often
-//                 a shell gets that gold accent (goldShare, 0..1)
+//                 residue, rockets, the strobe, the jellyfish's bell and tentacles), the white
+//                 partner, the gold accent and how often a shell gets that gold accent
+//                 (goldShare, 0..1)
 //   textColors    [main, highlight] of the 三·二·一 countdown and the 新春快乐 text firework
 
 export const THEMES = {
@@ -76,6 +77,8 @@ export const THEMES = {
       rocketDust: [2.2, 1.3, 0.5],
       strobe: [1.95, 2.05, 2.35],
       white: [2.4, 2.25, 2.0],
+      jellyBell: [2.4, 2.2, 1.82],
+      jellyTrail: [2.3, 1.48, 0.66],
       gold: [2.3, 1.52, 0.66],
       accent: [2.3, 1.52, 0.66],
       goldShare: 0,
@@ -142,6 +145,8 @@ export const THEMES = {
       rocketDust: [2.1, 1.3, 1.25],
       strobe: [2.4, 2.12, 2.22],
       white: [2.4, 2.2, 2.2],
+      jellyBell: [2.45, 2.15, 2.15],
+      jellyTrail: [2.4, 1.05, 1.42],
       gold: [2.3, 1.55, 0.75],
       accent: [2.4, 1.45, 1.62],
       goldShare: 0.1,
@@ -208,6 +213,8 @@ export const THEMES = {
       rocketDust: [1.4, 1.9, 1.7],
       strobe: [2.1, 2.35, 2.45],
       white: [2.2, 2.35, 2.45],
+      jellyBell: [2.2, 2.42, 2.45],
+      jellyTrail: [0.95, 2.25, 1.75],
       gold: [2.2, 1.75, 0.9],
       accent: [1.6, 2.35, 2.05],
       goldShare: 0.08,
@@ -277,6 +284,8 @@ export const THEMES = {
       rocketDust: [1.7, 1.2, 2.0],
       strobe: [2.2, 2.15, 2.5],
       white: [2.3, 2.2, 2.45],
+      jellyBell: [2.3, 2.15, 2.5],
+      jellyTrail: [1.68, 1.02, 2.45],
       gold: [2.3, 1.75, 1.0],
       accent: [1.95, 1.45, 2.45],
       goldShare: 0.08,

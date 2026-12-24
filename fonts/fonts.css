@@ -10,6 +10,14 @@
 }
 
 @font-face {
+  font-family: 'Ma Shan Zheng';
+  font-style: normal;
+  font-weight: 400;
+  font-display: block;
+  src: url('./mashanzheng-note.woff2') format('woff2');
+}
+
+@font-face {
   font-family: 'LXGW WenKai';
   font-style: normal;
   font-weight: 400;

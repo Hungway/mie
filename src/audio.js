@@ -25,7 +25,7 @@ const EFFECTS = ['firework-burst-big', 'firework-burst-big-2', 'firework-burst-s
 const EFFECTS_LATER = ['firework-fall', 'firework-strobe', 'firework-dragon', 'firework-pops', 'firework-split', 'pegasus-hoof', 'firecracker-string'];
 const LATER_CAP_MS = 12000; // ... or after this long, whichever is first
 
-const DEFAULT_VOLUME = 0.9;
+const DEFAULT_VOLUME = 0.8; // 音乐 and 音效 both start at 80 until the listener moves a slider
 const MUSIC_FULL = 1.0; // bus gain at volume 1; square law, so gain = FULL * v * v
 const FX_FULL = 1.25;
 const SLIDER_TC = 0.03; // volume changes glide (time constant, s) so a dragged slider never clicks

@@ -24,6 +24,8 @@ html, body {
   margin: 0;
   height: 100%;
   overflow: hidden;
+  /* no pull-to-refresh or rubber-band of the page itself (the scene's drags are its own) */
+  overscroll-behavior: none;
   background: #04060c;
   color: var(--text);
   font-family: 'LXGW WenKai', 'Kaiti SC', 'STKaiti', 'PingFang SC', serif;

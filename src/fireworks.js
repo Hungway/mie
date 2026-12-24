@@ -43,8 +43,9 @@ const COUNTDOWN_FONT = { family: 'Zhi Mang Xing', weight: 400, stack: '"Zhi Mang
 // 牡丹 peony (crisp ball), 菊 chrysanthemum (long tails), 柳 willow, 环 ring, 十字 crossette,
 // 闪烁 strobe, 锦冠 brocade, 棕榈 palm, 龙蛋 crackle, 土星 saturn (ball and ring), 千轮 senrin
 // (a cluster of small bursts popping one after another), 子母 multibreak (every star blooms
-// again), 马尾 horsetail (a fountain that falls like a horse's tail).
-export const FIREWORK_TYPES = ['peony', 'chrysanthemum', 'willow', 'ring', 'crossette', 'strobe', 'brocade', 'palm', 'crackle', 'saturn', 'senrin', 'multibreak', 'horsetail'];
+// again), 马尾 horsetail (a fountain that falls like a horse's tail), 水母 jellyfish (a bright
+// dome with long soft tentacles hanging from its rim).
+export const FIREWORK_TYPES = ['peony', 'chrysanthemum', 'willow', 'ring', 'crossette', 'strobe', 'brocade', 'palm', 'crackle', 'saturn', 'senrin', 'multibreak', 'horsetail', 'jellyfish'];
 
 // 鎏金灯火 (the default set): star colours, special looks and text colours come from themes.js.
 export const GILDED_PALETTE = THEMES.gilded.fireworks;
@@ -98,9 +99,10 @@ const TYPE_WEIGHTS = [
   ['senrin', 0.7],
   ['multibreak', 0.7],
   ['horsetail', 0.6],
+  ['jellyfish', 0.7],
 ];
 // shapes that read alike from afar: a random pick avoids the previous shell's group
-const LOOK = { peony: 0, saturn: 1, ring: 1, chrysanthemum: 2, brocade: 3, willow: 3, horsetail: 4, palm: 5, crossette: 6, multibreak: 6, senrin: 7, crackle: 7, strobe: 8 };
+const LOOK = { peony: 0, saturn: 1, ring: 1, chrysanthemum: 2, brocade: 3, willow: 3, horsetail: 4, palm: 5, crossette: 6, multibreak: 6, senrin: 7, crackle: 7, strobe: 8, jellyfish: 9 };
 // gilded defaults for fireworkTone (themes.js)
 const TONE = {
   willowHead: WILLOW_HEAD,
@@ -113,6 +115,8 @@ const TONE = {
   rocketHead: ROCKET_HEAD,
   rocketDust: ROCKET_DUST,
   strobe: SILVER,
+  jellyBell: [2.4, 2.2, 1.82],
+  jellyTrail: [2.3, 1.48, 0.66],
   white: HOT_WHITE,
   gold: GOLD,
   accent: GOLD,
@@ -131,10 +135,11 @@ const SHOW = [
   [3.9, 'multibreak', -0.64, 0.3, 10, 0.86, 2],
   [5.0, 'ring', -0.34, 0.56, 12, 0.95, 3],
   [5.12, 'peony', 0.34, 0.56, 12, 0.95, 1],
-  [6.2, 'palm', 0.02, 0.46, 13, 1.0],
-  [7.3, 'senrin', -0.55, 0.42, 12, 0.95, 0],
+  [6.2, 'jellyfish', -0.7, 0.44, 12, 0.95],
+  [7.3, 'senrin', 0.02, 0.62, 13, 0.9, 0],
   [7.7, 'brocade', 0.55, 0.42, 12, 0.95],
   [8.8, 'horsetail', 0.04, 0.5, 15, 1.05, 4],
+  [9.35, 'palm', 0.3, 0.64, 14, 0.85],
   [9.9, 'peony', -0.74, 0.22, 10, 0.75, 3],
   [10.1, 'crossette', 0.74, 0.22, 10, 0.75, 1],
   [10.3, 'strobe', -0.36, 0.64, 13, 0.8],
@@ -301,6 +306,8 @@ export class Fireworks {
     this._vEnd = new THREE.Vector3();
     this._tmpA = new THREE.Vector3();
     this._tmpB = new THREE.Vector3();
+    this._jView = new THREE.Vector3();
+    this._jVel = new THREE.Vector3();
     this._fonts = new Map();
     this.fontReady = this.preloadFont(SHOW_TEXT);
     this._cd = null; // countdown cloud, built once the font is in
@@ -1227,6 +1234,9 @@ export class Fireworks {
       case 'horsetail':
         life = this._horsetail(c);
         break;
+      case 'jellyfish':
+        life = this._jellyfish(c);
+        break;
       default:
         life = this._peony(c);
     }
@@ -1804,6 +1814,126 @@ export class Fireworks {
       life = Math.max(life, this._glitterStar(c, d, cfg));
     }
     this._flash(c, this.tone.accent, 0.8);
+    return life + cfg.period;
+  }
+
+  // 水母 jellyfish: the upper half of a burst only, as a bright dome (the bell) seen from the side:
+  // its stars crowd at the outline and thin out where they would face the viewer, so the inside
+  // stays open and dark. From the rim, once the bell has opened, a fringe of tentacles carries on
+  // its stars' motion: slow glitter stars that curve out a little and sink, leaving long soft
+  // strands that hang and drift down; a few short oral arms trail from the bell's middle. Willow is
+  // a whole drooping sphere and horsetail a fountain: this one is a dome with a hem.
+  _jellyfish(c) {
+    const r = this._rand;
+    const k = 2.5;
+    const R = 4.1 * c.scale;
+    const lf = Math.pow(c.scale, 0.2);
+    const bell = c.explicit ? c.colors[0].map((v, i) => 0.45 * v + 0.55 * this.tone.white[i]) : this.tone.jellyBell;
+    const hem = c.explicit ? c.colors[0] : this.tone.jellyTrail;
+    const d = this._d;
+    const view = this._jView.set(c.x, c.y, c.z).sub(this._camPos).normalize();
+    // the bell leans a little, as a swimming jellyfish does
+    const lean = (r() - 0.5) * 0.3;
+    const cl = Math.cos(lean);
+    const sl = Math.sin(lean);
+    const H = 0.68; // dome height / radius
+    const spin = r() * Math.PI * 2;
+    const dome = (y, a, out) => {
+      const rr = Math.sqrt(Math.max(0, 1 - y * y));
+      // radius of the oblate dome in this direction (an ellipsoid, vertical semi-axis H)
+      const e = 1 / Math.sqrt(rr * rr + (y * y) / (H * H));
+      const x = Math.cos(a) * rr * e;
+      const yy = y * e;
+      return out.set(x * cl - yy * sl, x * sl + yy * cl, Math.sin(a) * rr * e);
+    };
+    let life = 0;
+    // bell
+    const nb = this._count(300, c);
+    for (let i = 0; i < nb; i++) {
+      const y = 0.08 + 0.92 * (1 - (i + 0.5) / nb);
+      dome(y, spin + i * 2.399963229728653, d);
+      const len = d.length();
+      // facing the viewer (or away): mostly left out, so the dome reads as an outline
+      const face = Math.abs(d.dot(view)) / len;
+      if (r() > 0.2 + 0.8 * Math.pow(1 - face, 1.3)) continue;
+      const S = this._spec(c.t0);
+      d.divideScalar(len);
+      this._place(S, c, d, len * R * k * (1 + 0.025 * this._normal()), k);
+      this._col(S, bell, c.gain * (0.85 + 0.3 * (1 - y)));
+      // the bell holds while the tentacles grow, sagging a little, then fades
+      S.life = (3.0 + 0.6 * r()) * lf;
+      S.n = 3;
+      S.trail = 0.12;
+      S.size = 0.054 * c.sz;
+      S.gs = 0.2;
+      S.flick = 0.45;
+      this._emit(S);
+      life = Math.max(life, S.life);
+    }
+    // rim stars and the tentacles that carry on from them
+    const nt = this._count(52, c);
+    const td = 0.62; // the bell has opened to ~4/5 of its size: the tentacles take over from here
+    const ek = Math.exp(-k * td);
+    const cfg = {
+      k: 1.5,
+      speed: 0,
+      head: hem,
+      headGain: 0.9,
+      residue: hem,
+      life: [4.2 * lf, 5.2 * lf],
+      sparks: 44,
+      period: 3.0,
+      size: 0.044,
+      gs: 0.55,
+      flick: 0.35,
+      droop: 0.22,
+      streak: { n: 16, trail: 2.6, size: 0.032, gain: 0.4, flick: 0.12 },
+    };
+    const c2 = { ...c, t0: c.t0 + td, ivx: 0, ivy: 0, ivz: 0 };
+    const v = this._jVel;
+    for (let i = 0; i < nt; i++) {
+      const a = spin + ((i + 0.6 * (r() - 0.5)) / nt) * Math.PI * 2;
+      const y = 0.03 + 0.06 * r();
+      dome(y, a, d);
+      const sp = R * k * (1 + 0.04 * this._normal());
+      // the rim star itself: bright, part of the bell's hem
+      const S = this._spec(c.t0);
+      this._place(S, c, d, sp, k);
+      this._col(S, bell, c.gain * 1.1);
+      S.life = (3.2 + 0.4 * r()) * lf;
+      S.n = 3;
+      S.trail = 0.08;
+      S.size = 0.058 * c.sz;
+      S.gs = 0.22;
+      this._emit(S);
+      // where it is and how it moves at td (linear drag + gravity, as in the shader)
+      const a1 = (1 - ek) / k;
+      c2.x = c.x + S.vx * a1;
+      c2.y = c.y + S.vy * a1 - (GRAVITY * S.gs * (td - a1)) / k;
+      c2.z = c.z + S.vz * a1;
+      v.set(S.vx * ek, S.vy * ek - (GRAVITY * S.gs * (1 - ek)) / k, S.vz * ek);
+      // only a little of the bell's outward push: the strands hang from the hem and sink, each
+      // drifting its own way
+      v.multiplyScalar(0.45 + 0.3 * r());
+      v.y -= R * (0.1 + 0.16 * r());
+      cfg.speed = v.length();
+      cfg.k = 1.35 + 0.4 * r();
+      cfg.gs = 0.45 + 0.2 * r();
+      life = Math.max(life, td + this._glitterStar(c2, v.normalize(), cfg));
+    }
+    // oral arms: a few short bright strands down the middle, under the bell
+    const na = Math.max(3, Math.round(6 * Math.min(1, c.density + 0.2)));
+    const arm = { ...cfg, head: bell, residue: bell, headGain: 0.6, life: [2.4 * lf, 3.0 * lf], sparks: 30, period: 2.2, streak: null };
+    const c3 = { ...c, t0: c.t0 + 0.2, y: c.y - 0.12 * R };
+    for (let i = 0; i < na; i++) {
+      const a = (i / na) * Math.PI * 2 + r();
+      d.set(Math.cos(a) * 0.1, -1, Math.sin(a) * 0.1).normalize();
+      arm.speed = R * (0.25 + 0.2 * r());
+      arm.k = 1.6;
+      arm.gs = 0.3;
+      life = Math.max(life, 0.2 + this._glitterStar(c3, d, arm));
+    }
+    this._flash(c, bell, 0.85);
     return life + cfg.period;
   }
 
