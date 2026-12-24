@@ -1,12 +1,26 @@
 // Minimal orbit camera: drag to turn, wheel / pinch to zoom, slow auto-rotation, inertia.
+//
+// Dragging up and down moves one pitch control. Above PITCH_KNEE it is the camera's elevation,
+// as before. Below it the camera eases down to its lowest point while the gaze lifts, smoothly
+// (the two always add up to the drag), so you can look up at the stars overhead. After about
+// 8 s without touching, a lifted gaze drifts back to the default view; resetLook() snaps back.
 import { clamp } from './util.js';
 
+const PITCH_MAX = 0.75;
+const PITCH_KNEE = 0.1;
+const EL_DROP = 0.15; // how much lower than the knee the camera itself can go
+const PITCH_MIN = PITCH_KNEE - 1.3; // gaze lifted by about 1.15 rad (66°) at the bottom
+const PITCH_HOME = 0.15;
+const LOOK_RETURN_AFTER = 8;
+
 export class Orbit {
-  constructor(dom, { onTap } = {}) {
+  // toView maps screen coordinates to the page's own frame (the page may be drawn turned a quarter).
+  constructor(dom, { onTap, toView } = {}) {
     this.dom = dom;
     this.onTap = onTap;
+    this.toView = toView || ((x, y) => [x, y]);
     this.azimuth = 0.35;
-    this.elevation = 0.15;
+    this.pitch = PITCH_HOME;
     this.distance = 20;
     this.baseDistance = 20;
     this.zoom = 1;
@@ -26,9 +40,10 @@ export class Orbit {
     const el = this.dom;
     el.addEventListener('pointerdown', (e) => {
       el.setPointerCapture?.(e.pointerId);
-      this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      const [x, y] = this.toView(e.clientX, e.clientY);
+      this.pointers.set(e.pointerId, { x, y });
       if (this.pointers.size === 1) {
-        this.down = { x: e.clientX, y: e.clientY, t: performance.now(), moved: 0 };
+        this.down = { x, y, t: performance.now(), moved: 0 };
       } else if (this.pointers.size === 2) {
         this.pinchStart = this._pinchDist();
         this.zoomStart = this.zoom;
@@ -39,10 +54,11 @@ export class Orbit {
     el.addEventListener('pointermove', (e) => {
       const prev = this.pointers.get(e.pointerId);
       if (!prev) return;
-      const dx = e.clientX - prev.x;
-      const dy = e.clientY - prev.y;
-      prev.x = e.clientX;
-      prev.y = e.clientY;
+      const [x, y] = this.toView(e.clientX, e.clientY);
+      const dx = x - prev.x;
+      const dy = y - prev.y;
+      prev.x = x;
+      prev.y = y;
       if (this.pointers.size === 2) {
         const d = this._pinchDist();
         if (this.pinchStart > 0) this.zoom = clamp(this.zoomStart * (this.pinchStart / d), 0.55, 1.8);
@@ -53,12 +69,12 @@ export class Orbit {
       this.vAz = -dx * k * 3.2;
       this.vEl = dy * k * 1.6;
       this.azimuth += this.vAz;
-      this.elevation = clamp(this.elevation + this.vEl, -0.05, 0.75);
+      this.pitch = clamp(this.pitch + this.vEl, PITCH_MIN, PITCH_MAX);
       this.idle = 0;
     });
     const up = (e) => {
       if (this.down && this.pointers.size === 1 && this.down.moved < 8 && performance.now() - this.down.t < 450) {
-        this.onTap?.(e.clientX, e.clientY);
+        this.onTap?.(...this.toView(e.clientX, e.clientY));
       }
       this.pointers.delete(e.pointerId);
       if (this.pointers.size < 2) this.pinchStart = 0;
@@ -86,7 +102,7 @@ export class Orbit {
     this.idle += dt;
     if (this.pointers.size === 0) {
       this.azimuth += this.vAz;
-      this.elevation = clamp(this.elevation + this.vEl, -0.05, 0.75);
+      this.pitch = clamp(this.pitch + this.vEl, PITCH_MIN, PITCH_MAX);
       const damp = Math.exp(-dt * 3.5);
       this.vAz *= damp;
       this.vEl *= damp;
@@ -94,9 +110,33 @@ export class Orbit {
         const ramp = clamp((this.idle - 1.5) / 2, 0, 1);
         this.azimuth += this.autoSpeed * dt * ramp;
       }
+      if (this.idle > LOOK_RETURN_AFTER && this.pitch < PITCH_HOME) {
+        this.pitch += (PITCH_HOME - this.pitch) * (1 - Math.exp(-dt * 0.35));
+      }
     }
     const target = this.baseDistance * this.zoom;
     this.distance += (target - this.distance) * (1 - Math.exp(-dt * 6));
+  }
+
+  // Camera elevation and the gaze's lift (radians), from the pitch.
+  get elevation() {
+    const t = PITCH_KNEE - this.pitch;
+    return t <= 0 ? this.pitch : PITCH_KNEE - EL_DROP * (1 - Math.exp(-t / EL_DROP));
+  }
+  set elevation(v) {
+    this.pitch = clamp(v, PITCH_MIN, PITCH_MAX);
+  }
+  get look() {
+    const t = PITCH_KNEE - this.pitch;
+    return t <= 0 ? 0 : t - EL_DROP * (1 - Math.exp(-t / EL_DROP));
+  }
+
+  // Back to the default view at once if the gaze is lifted (the fireworks show).
+  resetLook() {
+    if (this.pitch < PITCH_HOME) {
+      this.pitch = PITCH_HOME;
+      this.vEl = 0;
+    }
   }
 
   apply(camera, target) {
@@ -107,5 +147,7 @@ export class Orbit {
       target.z + this.distance * ce * Math.cos(this.azimuth)
     );
     camera.lookAt(target);
+    const look = this.look;
+    if (look > 0) camera.rotateX(look);
   }
 }

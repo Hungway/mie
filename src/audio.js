@@ -4,9 +4,9 @@
 
 export const TRACKS = [
   { id: 'theme', title: '火树银花', seconds: 166.13877551020408, start: 0.5 },
-  { id: 'yuanye', title: '元夜', seconds: 141.89714285714285, start: 0.5 },
-  { id: 'dengshi', title: '灯市', seconds: 136.25469387755103, start: 0.5 },
-  { id: 'xueshan', title: '雪山星河', seconds: 151.92816326530613, start: 0.5 },
+  { id: 'yuanye', title: '元夜', seconds: 145.12471655328798, start: 0.5 },
+  { id: 'dengshi', title: '灯市', seconds: 147.85714285714286, start: 0.5 },
+  { id: 'xueshan', title: '雪山星河', seconds: 152.38095238095238, start: 0.5 },
 ];
 // `seconds` is the exact loop length (music/out/tracks.json; null would mean the decoded file's own
 // duration). `start` is where the loop begins in the file: every piece carries 0.5 s of its own end

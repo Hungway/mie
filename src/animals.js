@@ -1,14 +1,16 @@
 // 马和羊: a particle horse and goat for the fireworks show.
 //
-// The horse (2026, 丙午) gallops through the air in front of the tree and off into the sky,
-// seeing out the old year. Then a small goat (2027, 丁未) trots in, stops before the tree, watches
+// The horse (2026, 丙午) is a pegasus: a slim thoroughbred galloping fast across the night sky
+// above the tree (天马行空), its mane and tail streaming stardust like a meteor, seeing out the
+// old year. Then a small goat (2027, 丁未) trots in, stops before the tree, watches
 // the fireworks, crouches, and leaps along a sparkling arc onto the 「新春快乐」 the show spells
 // in the sky. It stands there through the hold and dissolves into stardust when the glyphs fall.
 //
 // Each animal is a cloud of light points bound to a small 2D skeleton in its side plane: the CPU
 // poses ~20 bones a frame (gait, IK legs, follow-through) and the vertex shader skins the points
 // (animals-shaders.js). The stardust they shed is written into a ring buffer at a fixed step of
-// show time, so a given show time always looks the same, whatever the frame rate.
+// show time, so a given show time always looks the same, whatever the frame rate. Their colours
+// follow the page theme (ANIMAL_COLORS below).
 //
 //   const animals = new Animals(exp);   // adds itself to exp.scene, updates in onBeforeRender
 //   animals.playShow();                 // right after fw.playShow(); t = 0 is now
@@ -24,8 +26,8 @@ const SHOW_TEXT_AT = 12.9;
 const SHOW_TEXT_FLIGHT = 1.3;
 const TEXT_FLY = 0.72;
 const TEXT_HOLD = 2.6;
-const HORSE_IN = 0.8;
-const HORSE_OUT = 6.0;
+const HORSE_IN = 0.5;
+const HORSE_OUT = 3.5; // a fast pass: about three seconds across the sky
 const GOAT_IN = 6.5;
 const GOAT_DECEL = 8.35; // starts to slow down
 const GOAT_STOP_T = 1.35; // seconds of slowing down
@@ -36,6 +38,34 @@ const STEP = 1 / 90; // stardust emission step
 const TARGET = new THREE.Vector3(0, 4.8, 0); // orbit target (the tree)
 const TREE_TOP = new THREE.Vector3(0, 10, 0);
 const TAU = Math.PI * 2;
+
+// ---------------------------------------------------------------- colours per theme
+// Linear HDR, like themes.js (keys are its theme ids). Each animal: body, rim (the lit outline),
+// hair (mane, tail, beard), accent (horns, hooves). Chosen to sit with each theme's tree:
+//   鎏金灯火 champagne-gold horse, moon-silver goat with gold horns (the original pairing)
+//   胭脂梅影 rose-gold horse with a blush mane, pearl goat with rose-gold horns
+//   月白青瓷 pale jade-silver horse with a moon-white mane, moon-white goat with pale gold horns
+//   紫气东来 champagne-silver / moonlight-white horse with a lavender mane, moon-white goat with
+//            champagne-silver horns (no strong gold, to match the theme's silver turn)
+const ANIMAL_COLORS = {
+  gilded: {
+    horse: [[1.95, 1.38, 0.68], [2.45, 2.0, 1.35], [2.5, 2.08, 1.45], [2.6, 2.3, 1.8]],
+    goat: [[2.15, 2.2, 2.35], [2.35, 2.4, 2.5], [2.45, 2.5, 2.6], [1.95, 1.32, 0.56]],
+  },
+  rouge: {
+    horse: [[2.0, 1.25, 0.95], [2.45, 1.92, 1.72], [2.4, 1.42, 1.6], [2.5, 2.1, 1.9]],
+    goat: [[2.25, 2.05, 2.15], [2.45, 2.3, 2.35], [2.5, 2.35, 2.42], [2.0, 1.2, 0.8]],
+  },
+  celadon: {
+    horse: [[1.5, 1.85, 1.72], [2.15, 2.4, 2.32], [2.3, 2.45, 2.45], [2.1, 1.9, 1.4]],
+    goat: [[2.2, 2.3, 2.35], [2.4, 2.5, 2.5], [2.5, 2.55, 2.6], [1.9, 1.65, 1.05]],
+  },
+  violet: {
+    horse: [[1.85, 1.72, 2.2], [2.35, 2.3, 2.55], [1.85, 1.5, 2.5], [2.3, 2.2, 2.4]],
+    goat: [[2.2, 2.15, 2.45], [2.4, 2.35, 2.6], [2.5, 2.45, 2.65], [2.1, 1.95, 1.75]],
+  },
+};
+const SPARK_WHITE = [2.5, 2.4, 2.2];
 
 const frac = (x) => x - Math.floor(x);
 const ease = (t) => {
@@ -69,50 +99,90 @@ function track2(keys, t, out) {
   return out.set(z[1], z[2]);
 }
 
+// Periodic Catmull-Rom through gait keys [[psi, x, y, deg], ...] (last key = first + 1 cycle):
+// smooth hoof paths with continuous speed. Writes x, y, pastern angle (rad) into out.
+function gait(keys, psi, out) {
+  const n = keys.length - 1;
+  let i = 0;
+  while (i < n - 1 && psi >= keys[i + 1][0]) i++;
+  const k0 = keys[(i - 1 + n) % n];
+  const k1 = keys[i];
+  const k2 = keys[i + 1];
+  const k3 = keys[(i + 2) % n];
+  const t = (psi - k1[0]) / (k2[0] - k1[0]);
+  const t2 = t * t;
+  const t3 = t2 * t;
+  for (let c = 1; c <= 3; c++) {
+    const p0 = k0[c];
+    const p1 = k1[c];
+    const p2 = k2[c];
+    const p3 = k3[c];
+    out[c - 1] = 0.5 * (2 * p1 + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (-p0 + 3 * p1 - 3 * p2 + p3) * t3);
+  }
+  out[2] = THREE.MathUtils.degToRad(out[2]);
+  return out;
+}
+
 // ---------------------------------------------------------------- rigs
 // Rig units: withers height = 1, ground at y = 0, facing +x; z is towards the viewer's side.
 // Bones: [name, parent, pivot, end]. Parents come first.
 const LEG_Z = 0.13;
 
 function legBones(prefix, parent, pts) {
-  return [
-    [prefix + '0', parent, pts[0], pts[1]],
-    [prefix + '1', -2, pts[1], pts[2]], // -2: previous bone
-    [prefix + '2', -2, pts[2], pts[3]],
-  ];
+  // -2: the previous bone
+  return pts.slice(1).map((p, i) => [prefix + i, i ? -2 : parent, pts[i], p]);
 }
 function resolveBones(list) {
   return list.map((b, i) => (b[1] === -2 ? [b[0], i - 1, b[2], b[3]] : b));
 }
 
-const HORSE_FORE = [[0.36, 0.78], [0.32, 0.56], [0.34, 0.3], [0.35, 0.0]];
-const HORSE_HIND = [[-0.4, 0.84], [-0.3, 0.6], [-0.48, 0.33], [-0.44, 0.0]];
-const HORSE_TAIL = [[-0.53, 0.97], [-0.7, 0.95], [-0.87, 0.88], [-1.02, 0.78], [-1.15, 0.66]];
+// Horse: a slim, long-legged thoroughbred in side view, the head carried forward on an arched
+// neck (the 马踏飞燕 bearing). Legs: shoulder / hip, elbow / stifle, knee / hock, fetlock, hoof.
+const HORSE_FORE = [[0.44, 0.8], [0.33, 0.56], [0.35, 0.31], [0.35, 0.1], [0.39, 0.0]];
+const HORSE_HIND = [[-0.4, 0.84], [-0.3, 0.6], [-0.5, 0.36], [-0.47, 0.1], [-0.43, 0.0]];
+const HORSE_TAIL = [[-0.6, 0.93], [-0.82, 0.985], [-1.08, 0.995], [-1.36, 0.955], [-1.66, 0.895]];
 const HORSE_BONES = resolveBones([
-  ['hip', -1, [-0.3, 0.88], [0.02, 0.9]],
-  ['chest', 0, [0.02, 0.9], [0.36, 0.97]],
-  ['neck1', 1, [0.36, 0.97], [0.5, 1.2]],
-  ['neck2', 2, [0.5, 1.2], [0.61, 1.4]],
-  ['head', 3, [0.61, 1.4], [0.86, 1.08]],
-  ...legBones('fn', 1, HORSE_FORE), // 5-7 near fore
-  ...legBones('ff', 1, HORSE_FORE), // 8-10 far fore
-  ...legBones('hn', 0, HORSE_HIND), // 11-13 near hind
-  ...legBones('hf', 0, HORSE_HIND), // 14-16 far hind
+  ['hip', -1, [-0.4, 0.86], [0.02, 0.92]],
+  ['chest', 0, [0.02, 0.92], [0.4, 0.95]],
+  ['neck1', 1, [0.4, 0.95], [0.5, 1.16]],
+  ['neck2', 2, [0.5, 1.16], [0.63, 1.37]],
+  ['head', 3, [0.63, 1.38], [0.851, 1.146]],
+  ...legBones('fn', 1, HORSE_FORE), // 5-8 near fore
+  ...legBones('ff', 1, HORSE_FORE), // 9-12 far fore
+  ...legBones('hn', 0, HORSE_HIND), // 13-16 near hind
+  ...legBones('hf', 0, HORSE_HIND), // 17-20 far hind
   ['t0', 0, HORSE_TAIL[0], HORSE_TAIL[1]],
-  ['t1', 17, HORSE_TAIL[1], HORSE_TAIL[2]],
-  ['t2', 18, HORSE_TAIL[2], HORSE_TAIL[3]],
-  ['t3', 19, HORSE_TAIL[3], HORSE_TAIL[4]],
+  ['t1', 21, HORSE_TAIL[1], HORSE_TAIL[2]],
+  ['t2', 22, HORSE_TAIL[2], HORSE_TAIL[3]],
+  ['t3', 23, HORSE_TAIL[3], HORSE_TAIL[4]],
 ]);
-// Body, neck and head in one outline (counter-clockwise from the point of the buttock).
+// Barrel, neck and head in one outline, counter-clockwise from the point of the buttock: high
+// withers, a short back, deep chest, belly rising to the flank, small wedge head.
 const HORSE_BODY = [
-  [-0.56, 0.86], [-0.53, 0.95], [-0.44, 1.0], [-0.3, 0.995], [-0.12, 0.955], [0.08, 0.96], [0.2, 0.995],
-  [0.27, 1.03], [0.36, 1.1], [0.45, 1.2], [0.53, 1.31], [0.59, 1.4], [0.62, 1.45], [0.665, 1.44],
-  [0.72, 1.36], [0.78, 1.26], [0.84, 1.17], [0.875, 1.11], [0.885, 1.075], [0.865, 1.045], [0.83, 1.04],
-  [0.78, 1.07], [0.73, 1.12], [0.69, 1.17], [0.655, 1.2], [0.62, 1.14], [0.57, 1.04], [0.52, 0.95],
-  [0.48, 0.87], [0.46, 0.78], [0.42, 0.68], [0.34, 0.6], [0.18, 0.545], [0.0, 0.53], [-0.18, 0.55],
-  [-0.32, 0.6], [-0.42, 0.65], [-0.5, 0.7], [-0.55, 0.78],
+  [-0.6, 0.945], [-0.5, 0.975], [-0.4, 0.985], [-0.3, 0.972], [-0.18, 0.953], [-0.04, 0.946], [0.1, 0.956],
+  [0.2, 0.98], [0.27, 1.01], [0.33, 1.1], [0.4, 1.2], [0.47, 1.3], [0.54, 1.38], [0.6, 1.425], [0.645, 1.43],
+  [0.684, 1.417], [0.727, 1.353], [0.77, 1.284], [0.808, 1.219], [0.839, 1.172], [0.851, 1.146],
+  [0.843, 1.125], [0.817, 1.12], [0.778, 1.146], [0.735, 1.181], [0.705, 1.215], [0.675, 1.245],
+  [0.655, 1.205], [0.62, 1.125], [0.585, 1.04], [0.55, 0.952], [0.525, 0.868], [0.5, 0.79], [0.47, 0.705],
+  [0.41, 0.63], [0.31, 0.56], [0.18, 0.538], [0.02, 0.552], [-0.14, 0.59], [-0.25, 0.632], [-0.33, 0.66],
+  [-0.42, 0.6], [-0.53, 0.585], [-0.6, 0.64], [-0.64, 0.72], [-0.66, 0.79], [-0.665, 0.85], [-0.645, 0.905],
 ];
-const HORSE_CREST = [[0.62, 1.45], [0.59, 1.4], [0.53, 1.31], [0.45, 1.2], [0.36, 1.1], [0.27, 1.03], [0.2, 1.0]];
+const HORSE_CREST = [[0.64, 1.43], [0.6, 1.425], [0.54, 1.38], [0.47, 1.3], [0.4, 1.2], [0.33, 1.1], [0.27, 1.01]];
+// Gallop (transverse, right lead, after Muybridge 1878): hoof path over one leg cycle, psi = 0 at
+// touchdown; [psi, x, y, pastern angle (deg, fetlock to hoof)]. x is in rig units, y above the
+// (imaginary) ground. Stance is the first quarter; the rest is the swing: fold, gather under the
+// body, reach.
+const FORE_GAIT = [
+  [0.0, 0.7, 0.02, -58], [0.12, 0.4, -0.02, -38], [0.24, 0.06, 0.03, -95], [0.36, 0.12, 0.3, -150],
+  [0.5, 0.3, 0.44, -140], [0.66, 0.6, 0.42, -105], [0.8, 0.82, 0.24, -68], [0.92, 0.8, 0.08, -55], [1.0, 0.7, 0.02, -58],
+];
+const HIND_GAIT = [
+  [0.0, -0.06, 0.02, -62], [0.13, -0.38, -0.02, -42], [0.27, -0.8, 0.07, -112], [0.4, -0.82, 0.27, -150],
+  [0.55, -0.58, 0.38, -130], [0.72, -0.22, 0.34, -92], [0.88, 0.02, 0.15, -62], [1.0, -0.06, 0.02, -62],
+];
+// footfalls in the stride: LH, RH, LF, RF (the near side, +z, is the horse's right)
+const GALLOP_OFF = { hn: 0.1, hf: 0.0, fn: 0.4, ff: 0.3 };
+const GALLOP_P = 0.42; // seconds per stride
 
 const GOAT_FORE = [[0.3, 0.74], [0.27, 0.52], [0.29, 0.28], [0.3, 0.0]];
 const GOAT_HIND = [[-0.36, 0.82], [-0.27, 0.56], [-0.43, 0.32], [-0.4, 0.0]];
@@ -192,11 +262,17 @@ class Rig {
   setWorld(i, ang) {
     this.set(i, ang - this.bones[i].rest);
   }
-  // Leg [u, m, l]: upper bone turned by `au` (relative to its parent), then two-bone IK from the
-  // upper bone's end to the hoof target (tx, ty). bend +1: middle joint forwards (fore knee),
-  // -1: backwards (hock).
-  leg(L, au, tx, ty) {
-    const [u, m, l] = L.b;
+  // Leg [u, m, l] or [u, m, l, p]: upper bone turned by `au` (relative to its parent), then
+  // two-bone IK from the upper bone's end to the target (tx, ty). bend +1: middle joint forwards
+  // (fore knee), -1: backwards (hock). With a pastern bone p, (tx, ty) is the hoof and `pa` the
+  // pastern's world angle: the IK goes to the fetlock and the pastern hangs from it.
+  leg(L, au, tx, ty, pa) {
+    const [u, m, l, p] = L.b;
+    if (p !== undefined) {
+      const lp = this.bones[p].len;
+      tx -= lp * Math.cos(pa);
+      ty -= lp * Math.sin(pa);
+    }
     this.rel(u, au);
     const J = this.pivot(m, this._b);
     const l1 = this.bones[m].len;
@@ -213,10 +289,12 @@ class Rig {
     const kx = jx + l1 * Math.cos(th1);
     const ky = jy + l1 * Math.sin(th1);
     this.setWorld(l, Math.atan2(ty - ky, tx - kx));
+    if (p !== undefined) this.setWorld(p, pa);
   }
   hoof(L, out) {
-    const p1 = this.bones[L.b[2]].p1;
-    return this.apply(L.b[2], p1[0], p1[1], out);
+    const last = L.b[L.b.length - 1];
+    const p1 = this.bones[last].p1;
+    return this.apply(last, p1[0], p1[1], out);
   }
   commit() {
     const S = this.S;
@@ -227,10 +305,11 @@ class Rig {
 function makeLegs(bones, specs) {
   const idx = Object.fromEntries(bones.map((b, i) => [b[0], i]));
   return specs.map(([prefix, fore, near, off]) => {
-    const b = [idx[prefix + '0'], idx[prefix + '1'], idx[prefix + '2']];
-    const hoof = bones[b[2]][3];
+    const b = [];
+    for (let k = 0; idx[prefix + k] !== undefined; k++) b.push(idx[prefix + k]);
+    const hoof = bones[b[b.length - 1]][3];
     const top = bones[b[0]][2];
-    return { b, fore, near, off, nx: hoof[0], top, bend: fore ? 1 : -1, len: top[1] };
+    return { b, prefix, fore, near, off, nx: hoof[0], top, bend: fore ? 1 : -1, len: top[1] };
   });
 }
 
@@ -410,58 +489,154 @@ function legShape(B, L, bones, parent, radii, n, far) {
   tube(B, pts, radii, L.b, parent, far ? -LEG_Z : LEG_Z, n, { gain: far ? 0.5 : 1, hoof: true, size: [0.013, 0.02], rim: 1.3 });
 }
 
+// Lit volume for the horse: points fill the outline evenly (a dense glowing body, like the tree's
+// particle mass), get brighter towards the outline and along the top line (light from above),
+// and a fine, dense rim carries the silhouette without reading as a drawn line.
+function volumeShape(B, rig, poly, ids, o) {
+  const xs = poly.map((p) => p[0]);
+  const ys = poly.map((p) => p[1]);
+  const x0 = Math.min(...xs);
+  const x1 = Math.max(...xs);
+  const y0 = Math.min(...ys);
+  const y1 = Math.max(...ys);
+  let made = 0;
+  let guard = 0;
+  while (made < o.fill && guard++ < o.fill * 40) {
+    const x = B.rand(x0, x1);
+    const y = B.rand(y0, y1);
+    if (!inside(poly, x, y)) continue;
+    const e = edgeDist(poly, x, y);
+    const rim = Math.exp(-e / 0.04);
+    // keep a little more near the edge so the form reads, but fill the inside too
+    if (B.r() > 0.55 + 0.45 * rim) continue;
+    const top = o.top(x, y);
+    const hw = o.halfW(x, y);
+    const z = (B.r() < 0.5 ? -1 : 1) * hw * Math.sqrt(clamp(e / 0.09, 0, 1)) * Math.sqrt(B.r());
+    const [a, b, w] = bodySkin(rig.bones, ids, x, y);
+    const g = B.rand(o.gain[0], o.gain[1]) * (0.62 + 0.55 * rim) * (0.8 + 0.5 * top) * (z >= 0 ? 1 : 0.75);
+    B.add(x, y, z, a, b, w, ROLE.body, B.rand(o.size[0], o.size[1]), g, 0, B.r() < 0.03);
+    made++;
+  }
+  const ring = [...poly, poly[0]];
+  along(ring, o.rim, (x, y, tx, ty) => {
+    const j = B.rand(-0.004, 0.006);
+    const px = x - ty * j;
+    const py = y + tx * j;
+    const [a, b, w] = bodySkin(rig.bones, ids, px, py);
+    const top = o.top(px, py);
+    // where a leg leaves the body the outline is the leg's, not a line across it
+    let join = 1;
+    for (const [ax, ay, bx, by, r] of o.joins || []) join = Math.min(join, smoothstep(r, r + 0.06, segDist(px, py, ax, ay, bx, by)));
+    B.add(px, py, B.rand(-0.03, 0.03), a, b, w, ROLE.rim, B.rand(o.size[0], o.size[1]) * 0.9, B.rand(0.75, 1.05) * o.rimGain * (0.7 + 0.5 * top) * (0.12 + 0.88 * join), 0, B.r() < 0.04);
+  });
+}
+
+// Filled, tapered limb: most points inside the tube (the volume), a share on its outline.
+function limb(B, pts, radii, bones, parent, z, n, o) {
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+  const total = cum[cum.length - 1];
+  for (let k = 0; k < n; k++) {
+    // a little denser towards the top (the muscle) than down the slim cannon
+    const L = Math.pow(B.r(), 1.15) * total;
+    let i = 1;
+    while (i < pts.length - 1 && cum[i] < L) i++;
+    const t = (L - cum[i - 1]) / (cum[i] - cum[i - 1] || 1);
+    const [ax, ay] = pts[i - 1];
+    const [bx, by] = pts[i];
+    const len = Math.hypot(bx - ax, by - ay) || 1;
+    const nx = -(by - ay) / len;
+    const ny = (bx - ax) / len;
+    const rad = lerp(radii[i - 1], radii[i], t);
+    const edge = k % 4 === 0;
+    const across = edge ? (B.r() < 0.5 ? -1 : 1) * B.rand(0.9, 1.0) : B.rand(-1, 1) * Math.sqrt(B.r());
+    const x = ax + (bx - ax) * t + nx * rad * across;
+    const y = ay + (by - ay) * t + ny * rad * across;
+    const zz = z + rad * B.rand(-0.5, 0.5) * Math.sqrt(1 - across * across);
+    const own = bones[i - 1];
+    let a = own;
+    let b = own;
+    let w = 0;
+    if (t < 0.2) {
+      b = i - 2 >= 0 ? bones[i - 2] : parent;
+      w = 0.5 * (1 - t / 0.2);
+    } else if (t > 0.8 && i < pts.length - 1) {
+      b = bones[i];
+      w = 0.5 * ((t - 0.8) / 0.2);
+    }
+    const hoof = i === pts.length - 1 && t > 0.55;
+    // inside the body outline (the upper arm / thigh) the limb only thickens the body's own glow:
+    // no outline there, so the leg grows out of one continuous form instead of a tube stuck on
+    const inBody = o.body && inside(o.body, x, y);
+    // joints: the outline thins out where two segments meet, so no bright knot or seam line
+    const last = i === pts.length - 1;
+    const jt = smoothstep(0, 0.22, t) * (last ? 1 : smoothstep(1, 0.78, t));
+    const rim = edge && !inBody;
+    let g = (rim ? 0.85 * (0.3 + 0.7 * jt) : 0.5 + 0.3 * Math.abs(across)) * o.gain * B.rand(0.75, 1.0);
+    if (inBody) g *= 0.35;
+    B.add(x, y, zz, a, b, w, hoof ? ROLE.hoof : rim ? ROLE.rim : ROLE.body, B.rand(o.size[0], o.size[1]), hoof ? g * 1.4 : g, 0, hoof && B.r() < 0.25);
+  }
+}
+
 function buildHorse(density, seed) {
   const B = new Builder(seed);
   const rig = new Rig(HORSE_BONES);
   const bones = rig.bones;
   const body = [0, 1, 2, 3, 4];
-  const halfW = (x) => (x < 0.3 ? 0.2 : x < 0.66 ? lerp(0.2, 0.08, (x - 0.3) / 0.36) : 0.075);
-  bodyShape(B, rig, HORSE_BODY, body, { fill: Math.round(2100 * density), rim: Math.round(520 * Math.sqrt(density)), halfW, size: [0.016, 0.026], gain: [0.34, 0.6], rimGain: 1.5 });
-  // shoulder, stifle and cheek contours
-  line(B, rig, [[0.24, 1.0], [0.33, 0.92], [0.42, 0.82], [0.45, 0.72]], body, Math.round(40 * density), 0.55, 0.016);
-  line(B, rig, [[-0.3, 0.99], [-0.38, 0.9], [-0.38, 0.78], [-0.32, 0.65]], body, Math.round(40 * density), 0.5, 0.016);
-  line(B, rig, [[0.66, 1.27], [0.71, 1.22], [0.76, 1.16], [0.79, 1.08]], body, Math.round(22 * density), 0.5, 0.014);
-  // ears and eye
-  for (const z of [0.05, -0.05]) tube(B, [[0.62, 1.44], [0.615, 1.51], [0.6, 1.57]], [0.022, 0.016, 0.004], [4, 4], 4, z, Math.round(24 * density), { role: ROLE.rim, gain: z > 0 ? 1.2 : 0.6 });
-  B.add(0.7, 1.33, 0.07, 4, 4, 0, ROLE.eye, 0.028, 1.1);
-  B.add(0.855, 1.09, 0.05, 4, 4, 0, ROLE.rim, 0.018, 0.7);
-  // legs: shoulder / hip, elbow / stifle, knee / hock, hoof
-  const legs = makeLegs(HORSE_BONES, [['fn', true, true, 0.46], ['ff', true, false, 0.36], ['hn', false, true, 0.1], ['hf', false, false, 0.0]]);
+  const halfW = (x) => (x < 0.3 ? 0.21 : x < 0.66 ? lerp(0.21, 0.07, (x - 0.3) / 0.36) : 0.065);
+  // light from above: the top line and the crest catch it, the belly is in shade
+  const top = (x, y) => clamp((y - (x > 0.45 ? 0.95 : 0.6)) / (x > 0.45 ? 0.45 : 0.4), 0, 1);
+  // leg roots (forearm top, gaskin top): the body outline fades out across them
+  const joins = [
+    [HORSE_FORE[1][0], HORSE_FORE[1][1], lerp(HORSE_FORE[1][0], HORSE_FORE[2][0], 0.4), lerp(HORSE_FORE[1][1], HORSE_FORE[2][1], 0.4), 0.075],
+    [HORSE_HIND[1][0], HORSE_HIND[1][1], lerp(HORSE_HIND[1][0], HORSE_HIND[2][0], 0.45), lerp(HORSE_HIND[1][1], HORSE_HIND[2][1], 0.45), 0.1],
+  ];
+  // no inner contour lines: the light of the volume alone models the form
+  volumeShape(B, rig, HORSE_BODY, body, { fill: Math.round(5200 * density), rim: Math.round(1100 * Math.sqrt(density)), halfW, top, joins, size: [0.012, 0.02], gain: [0.34, 0.52], rimGain: 0.8 });
+  // ears, pricked forward; eye and nostril
+  for (const z of [0.05, -0.05]) tube(B, [[0.65, 1.425], [0.66, 1.485], [0.672, 1.53]], [0.019, 0.013, 0.003], [4, 4], 4, z, Math.round(30 * density), { role: ROLE.rim, gain: z > 0 ? 1.2 : 0.6, size: [0.011, 0.016] });
+  B.add(0.708, 1.352, 0.062, 4, 4, 0, ROLE.eye, 0.024, 1.15);
+  B.add(0.831, 1.166, 0.05, 4, 4, 0, ROLE.rim, 0.015, 0.8);
+  // legs: shoulder / hip, elbow / stifle, knee / hock, fetlock, hoof. Strong forearm and gaskin,
+  // slim cannons, neat hooves.
+  const legs = makeLegs(HORSE_BONES, [['fn', true, true, GALLOP_OFF.fn], ['ff', true, false, GALLOP_OFF.ff], ['hn', false, true, GALLOP_OFF.hn], ['hf', false, false, GALLOP_OFF.hf]]);
   for (const L of legs) {
-    const n = Math.round((L.near ? 420 : 300) * density);
-    if (L.fore) legShape(B, L, HORSE_BONES, 1, [0.08, 0.056, 0.038, 0.032], n, !L.near);
-    else legShape(B, L, HORSE_BONES, 0, [0.115, 0.066, 0.04, 0.032], n, !L.near);
+    const n = Math.round((L.near ? 900 : 640) * density);
+    const pts = [L.top, ...L.b.map((i) => HORSE_BONES[i][3])];
+    const radii = L.fore ? [0.085, 0.07, 0.036, 0.03, 0.036] : [0.12, 0.085, 0.04, 0.03, 0.036];
+    limb(B, pts, radii, L.b, L.fore ? 1 : 0, L.near ? LEG_Z : -LEG_Z, n, { gain: L.near ? 1 : 0.55, size: [0.011, 0.017], body: HORSE_BODY });
   }
-  // mane: strands streaming back off the crest, lifting and waving at the tips
-  const strands = Math.round(34 * Math.sqrt(density));
+  // mane: long strands streaming back off the crest in the wind of the gallop
+  const strands = Math.round(56 * Math.sqrt(density));
   along(HORSE_CREST, strands, (x, y, tx, ty, s) => {
-    const len = B.rand(0.16, 0.24) + 0.1 * Math.sin(Math.PI * clamp(s * 1.15, 0, 1));
-    const ang = Math.PI - 0.3 + B.rand(-0.14, 0.14) - s * 0.15;
+    const len = B.rand(0.18, 0.28) + 0.1 * Math.sin(Math.PI * clamp(s * 1.1, 0, 1));
+    // drawn on the rest pose; the gallop carries the neck ~0.5 rad lower, so they lie back level
+    const ang = Math.PI + 0.36 + B.rand(-0.12, 0.12) - s * 0.16;
     const dx = Math.cos(ang);
     const dy = Math.sin(ang);
-    const z = B.rand(-0.04, 0.06);
+    const z = B.rand(-0.05, 0.07);
     const n = Math.round(lerp(12, 20, density));
+    const [a, b, w] = bodySkin(bones, [2, 3, 4, 1], x, y);
     for (let k = 0; k < n; k++) {
       const u = (k + B.r()) / n;
       const px = x + dx * len * u;
-      const py = y + dy * len * u - 0.05 * u * u + 0.01 + 0.015 * Math.sin(u * 5 + s * 9) * u;
-      const [a, b, w] = bodySkin(bones, [2, 3, 4, 1], x, y);
-      B.add(px, py, z + B.rand(-0.008, 0.008), a, b, w, ROLE.hair, B.rand(0.013, 0.02), B.rand(0.6, 0.95) * (1 - 0.45 * u), 0.045 * u, u > 0.7 && B.r() < 0.3);
+      const py = y + dy * len * u + 0.03 * u + 0.022 * Math.sin(u * 5.5 + s * 9) * u;
+      B.add(px, py, z + B.rand(-0.01, 0.01), a, b, w, ROLE.hair, B.rand(0.011, 0.017), B.rand(0.6, 0.95) * (0.45 + 0.55 * Math.sin(Math.PI * Math.min(1, u * 1.6))), 0.05 * u, u > 0.6 && B.r() < 0.35);
     }
   });
   // forelock
-  for (let k = 0; k < Math.round(16 * density); k++) {
+  for (let k = 0; k < Math.round(24 * density); k++) {
     const u = B.r();
-    B.add(0.645 + 0.07 * u, 1.45 - 0.08 * u + B.rand(-0.01, 0.01), B.rand(-0.03, 0.06), 4, 4, 0, ROLE.hair, 0.014, 0.6 * (1 - 0.4 * u), 0.015 * u);
+    B.add(0.66 - 0.04 * u, 1.43 - 0.03 * u + B.rand(-0.01, 0.01), B.rand(-0.03, 0.06), 4, 4, 0, ROLE.hair, 0.012, 0.65 * (1 - 0.4 * u), 0.02 * u);
   }
-  // tail: a fan of strands along the tail bones, widening towards the tip
-  const tailN = Math.round(950 * density);
-  const nStrand = 11;
-  const tailBones = [17, 18, 19, 20];
+  // tail: streams out level behind, a long fan of strands, widening and lifting at the end
+  const tailN = Math.round(2000 * density);
+  const nStrand = 15;
+  const tailBones = [21, 22, 23, 24];
   const perStrand = Math.ceil(tailN / nStrand);
   for (let k = 0; k < tailN; k++) {
     const st = k % nStrand;
-    const across = (st / (nStrand - 1)) * 2 - 1 + B.rand(-0.025, 0.025);
+    const across = (st / (nStrand - 1)) * 2 - 1 + B.rand(-0.03, 0.03);
     const s = clamp((Math.floor(k / nStrand) + B.r() * 0.8) / perStrand, 0, 0.999);
     const seg = Math.min(3, Math.floor(s * 4));
     const t = s * 4 - seg;
@@ -470,10 +645,10 @@ function buildHorse(density, seed) {
     const len = Math.hypot(bx - ax, by - ay);
     const nx = -(by - ay) / len;
     const ny = (bx - ax) / len;
-    const wdt = 0.022 + 0.085 * s;
-    const wave = 0.018 * Math.sin(s * 9 + st * 1.7) * s;
+    const wdt = 0.05 + 0.1 * s;
+    const wave = 0.024 * Math.sin(s * 10 + st * 1.7) * s;
     const x = ax + (bx - ax) * t + nx * (across * wdt + wave);
-    const y = ay + (by - ay) * t + ny * (across * wdt + wave) - across * 0.035 * s * s;
+    const y = ay + (by - ay) * t + ny * (across * wdt + wave);
     let a = tailBones[seg];
     let b = a;
     let w = 0;
@@ -487,7 +662,7 @@ function buildHorse(density, seed) {
       b = 0;
       w = 0.5 * (1 - t / 0.5);
     }
-    B.add(x, y, B.rand(-0.05, 0.05) * (0.3 + s), a, b, clamp(w, 0, 0.5), ROLE.hair, B.rand(0.012, 0.019), B.rand(0.6, 0.9) * (1 - 0.4 * s), 0.05 * s, s > 0.6 && B.r() < 0.25);
+    B.add(x, y, B.rand(-0.06, 0.06) * (0.3 + s), a, b, clamp(w, 0, 0.5), ROLE.hair, B.rand(0.011, 0.018), B.rand(0.6, 0.95) * (1 - 0.35 * s) * (0.15 + 0.85 * smoothstep(0.0, 0.35, s)), 0.055 * s, s > 0.55 && B.r() < 0.3);
   }
   return { B, rig, legs, emitters: B.emit };
 }
@@ -537,11 +712,14 @@ function buildGoat(density, seed) {
 
 // ---------------------------------------------------------------- one animal = rig + points + placement
 class Animal {
-  constructor(built, uniforms, tone, dis) {
+  constructor(built, uniforms, colors, dis) {
     const { B, rig, legs, emitters } = built;
     this.rig = rig;
     this.legs = legs;
     this.emitters = emitters;
+    // emitters on the mane and tail (role 2): the meteor trail
+    this.hairEmit = emitters.filter((i) => B.skin[i * 4 + 3] === ROLE.hair);
+    if (!this.hairEmit.length) this.hairEmit = emitters;
     this.rest = new Float32Array(B.pos);
     this.skinA = new Float32Array(B.skin);
     this.count = B.pos.length / 3;
@@ -556,7 +734,7 @@ class Animal {
         ...uniforms,
         u_bone: { value: rig.uniform },
         u_state: { value: this.state },
-        u_tone: { value: new THREE.Vector4(...tone) },
+        u_col: { value: colors },
         u_dis: { value: this.dis },
       },
       vertexShader: ANIMAL_VS,
@@ -687,12 +865,18 @@ export class Animals {
   constructor(exp) {
     this.exp = exp;
     const density = clamp(exp.quality?.density ?? 1, 0.4, 1.2);
+    this._t2v = new THREE.Vector3();
     const u = exp.u;
-    const shared = { u_time: u.u_time, u_pixelScale: u.u_pixelScale, u_sizeBoost: u.u_sizeBoost, u_pal: u.u_pal };
-    // horse: champagne gold body, lighter mane; goat: moon-white silver with gold horns
-    this.horse = new Animal(buildHorse(density, 11), shared, [0, 0, 0.3, 0.35], [-1.3, 2.4]);
-    this.goat = new Animal(buildGoat(density, 23), shared, [4, 0, 0.32, 0.3], [-0.56, 1.35]);
-    this.dust = new Dust(Math.round(4096 * Math.max(0.6, density)), shared);
+    const shared = { u_time: u.u_time, u_pixelScale: u.u_pixelScale, u_sizeBoost: u.u_sizeBoost };
+    // colours follow the theme (ANIMAL_COLORS), eased like the tree's own palette
+    const vecs = (n) => Array.from({ length: n }, () => new THREE.Vector3());
+    this.colors = { horse: vecs(4), goat: vecs(4), dust: vecs(4) };
+    this._themeId = null;
+    this._setColors(exp.themeId, 1);
+    this.horse = new Animal(buildHorse(density, 11), shared, this.colors.horse, [-1.7, 2.6]);
+    this.goat = new Animal(buildGoat(density, 23), shared, this.colors.goat, [-0.56, 1.35]);
+    this.dust = new Dust(Math.round(9000 * Math.max(0.6, density)), { ...shared, u_dcol: { value: this.colors.dust } });
+    this._dustRate = clamp(density, 0.55, 1);
     this.object = new THREE.Group();
     this.object.name = 'animals';
     this.object.add(this.horse.shadow, this.goat.shadow, this.horse.points, this.goat.points, this.dust.points);
@@ -749,6 +933,20 @@ export class Animals {
     if (window.__animals === this) window.__animals = null;
   }
 
+  // Ease the animals' colours towards the theme's set (k = 1: jump).
+  _setColors(id, k) {
+    const set = ANIMAL_COLORS[id] || ANIMAL_COLORS.gilded;
+    const C = this.colors;
+    for (let i = 0; i < 4; i++) {
+      C.horse[i].lerp(this._t2v.set(...set.horse[i]), k);
+      C.goat[i].lerp(this._t2v.set(...set.goat[i]), k);
+    }
+    C.dust[0].copy(C.horse[2]);
+    C.dust[1].copy(C.goat[0]);
+    C.dust[2].copy(C.horse[3]).lerp(this._t2v.set(...SPARK_WHITE), 0.3);
+    C.dust[3].set(...SPARK_WHITE);
+  }
+
   // The text shell's burst: where the glyphs will stand. width / height are filled in by
   // fireworks.js once the glyphs are laid out (a moment later, long before the goat needs them).
   _onBurst(e) {
@@ -783,11 +981,12 @@ export class Animals {
     const visH = hit(0, 1).y - hit(0, -1).y;
     const visW = hit(-1, 0).distanceTo(hit(1, 0));
     const feet = hit(0, portrait ? -0.6 : -0.8);
-    const hsc = portrait ? Math.min(visW * 0.3, visH * 0.2) : Math.min(visW * 0.19, visH * 0.25);
-    const gsc = hsc * 0.68;
+    // the horse is a pegasus high in the sky; the goat keeps its size on the ground
+    const hsc = portrait ? Math.min(visW * 0.16, visH * 0.075) : Math.min(visW * 0.085, visH * 0.125);
+    const gsc = (portrait ? Math.min(visW * 0.3, visH * 0.2) : Math.min(visW * 0.19, visH * 0.25)) * 0.68;
     // predicted text (fireworks.js _textCentre / text()), replaced by the real one at the burst
     const top = TREE_TOP.clone().project(cam).y;
-    const tv = top < 0.62 ? Math.min(top + 0.18, 0.76) : 0.66;
+    const tv = top < 0.62 ? Math.min(top + 0.18, 0.76) : 0.55;
     const tdir = new THREE.Vector3(0, tv, 0.5).unproject(cam).sub(camPos).normalize();
     const tdist = camPos.distanceTo(TARGET);
     const tanH = Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2);
@@ -818,9 +1017,10 @@ export class Animals {
       gsc,
       portrait,
       az0: exp.orbit?.azimuth ?? 0,
-      horseX0: -half - 1.1 * hsc,
-      horseX1: half + 1.4 * hsc,
-      horseClimb: visH * 0.2,
+      // in from the left low in the sky, out at the right higher up, on a gentle arc (feet height)
+      horseA: hit(-1, portrait ? 0.36 : 0.32).addScaledVector(right, -1.05 * hsc),
+      horseB: hit(1, portrait ? 0.6 : 0.56).addScaledVector(right, 1.8 * hsc),
+      horseArc: visH * 0.05,
       goatX0: -half - 0.95 * gsc,
       goatX1: half * (portrait ? -0.42 : -0.36),
     };
@@ -873,77 +1073,52 @@ export class Animals {
     const A = this.horse;
     const p = this.plan;
     const u = this._horseU(ts);
-    if (u < 0 || u > 1.05) return false;
+    if (u < 0 || u > 1) return false;
     const sc = p.hsc;
-    const x = lerp(p.horseX0, p.horseX1, u);
-    const climb = (k) => p.horseClimb * Math.pow(smoothstep(0.35, 1.0, k), 1.6);
-    const y = climb(u);
-    const du = 0.01;
-    const slope = (climb(u + du) - climb(u - du)) / ((p.horseX1 - p.horseX0) * 2 * du);
-    const pos = this._v.copy(p.feet).addScaledVector(p.right, x).addScaledVector(p.up, y);
+    const pos = this._v.copy(p.horseA).lerp(p.horseB, u).addScaledVector(p.up, p.horseArc * Math.sin(Math.PI * u));
     this._follow(pos, pos);
+    // heading along the path, nose up a little on the climb
+    const run = this._q.copy(p.horseB).sub(p.horseA);
+    const dx = run.dot(p.right);
+    const dy = run.dot(p.up) + p.horseArc * Math.PI * Math.cos(Math.PI * u);
+    const ang = Math.atan2(dy, dx) * 0.55;
+    const speed = run.length() / (HORSE_OUT - HORSE_IN);
     const X = this._follow(p.right, this._r).normalize();
-    // pitch the whole horse up its climb (about its feet)
-    const ang = Math.atan(slope) * 0.8;
-    const Xp = X.clone().multiplyScalar(Math.cos(ang)).addScaledVector(p.up, Math.sin(ang));
+    const Xp = X.multiplyScalar(Math.cos(ang)).addScaledVector(p.up, Math.sin(ang));
     this._place(A, pos, Xp, sc);
 
-    // gallop (transverse, right lead): LH, RH, LF, RF footfalls, then one suspension, all legs
-    // gathered under the body. A spirit horse on the air: the stride is drawn for the eye (long
-    // reach, deep fold, slow majestic cadence) rather than locked to the ground speed.
-    const speed = (p.horseX1 - p.horseX0) / (HORSE_OUT - HORSE_IN) / sc; // rig units / s
-    const P = 0.6;
-    const duty = 0.3;
-    const phi = frac((ts - HORSE_IN) / P + 0.15);
+    // Gallop: LH, RH, LF, RF footfalls, then the suspension with all four legs gathered under the
+    // body (Muybridge). On the air the "ground" is imaginary; the stride keeps the real rhythm.
+    const phi = frac((ts - HORSE_IN) / GALLOP_P + 0.3);
     const rig = A.rig;
     const cw = (o) => Math.cos(TAU * (phi - o));
     rig.rx = 0;
-    // highest in the suspension (~0.86), lowest under the fore stance
-    rig.ry = -0.04 + 0.05 * cw(0.88);
-    // forehand rises off the hind push (~0.2), dips under the fore stance (~0.65); back rounds when gathered
-    const flex = 0.09 * cw(0.9);
-    rig.set(0, 0.075 * cw(0.2) + flex * 0.5);
+    // highest in the suspension, lowest in the middle of the support phases
+    rig.ry = 0.02 + 0.045 * cw(0.84);
+    // forehand up off the hind push, down under the fore stance; back rounds when gathered
+    const flex = 0.06 * cw(0.84);
+    rig.set(0, 0.065 * cw(0.18) + flex * 0.5);
     rig.rel(1, -flex);
-    // neck stretches forward and swings down as the forelegs land; head counters it, a beat later
-    rig.rel(2, -0.2 - 0.11 * cw(0.58));
-    rig.rel(3, -0.03 - 0.06 * cw(0.66));
-    rig.rel(4, 0.24 + 0.12 * cw(0.76));
+    // neck reaches forward and down as the forelegs land; the head counters it a beat later
+    rig.rel(2, -0.48 - 0.08 * cw(0.5));
+    rig.rel(3, -0.1 - 0.05 * cw(0.56));
+    rig.rel(4, 0.32 + 0.08 * cw(0.66));
+    const G = this._g3 || (this._g3 = [0, 0, 0]);
     for (const L of A.legs) {
-      const psi = frac(phi - L.off);
-      const sweep = L.fore ? 0.62 : 0.56;
-      const nx = L.nx + (L.fore ? 0.06 : 0.0);
-      let hx;
-      let hy;
-      if (psi < duty) {
-        const u = psi / duty;
-        hx = nx + sweep * (0.5 - u);
-        hy = 0;
-      } else {
-        const s = (psi - duty) / (1 - duty);
-        if (L.fore) {
-          // lift-off: the hoof flicks up behind the knee; then the leg unfolds and reaches far forward
-          hx = nx - sweep * 0.5 + (sweep + 0.14) * ease(clamp((s - 0.12) / 0.78, 0, 1)) - 0.08 * Math.sin(Math.PI * clamp(s / 0.5, 0, 1));
-          hy = 0.42 * Math.pow(Math.sin(Math.PI * clamp(s / 0.8, 0, 1)), 0.8) * (1 - 0.35 * s);
-          if (s > 0.9) hx -= 0.14 * ((s - 0.9) / 0.1);
-        } else {
-          // hind: hock flexes, the hoof rises behind, then swings forward deep under the belly
-          hx = nx - sweep * 0.5 - 0.1 * Math.sin(Math.PI * clamp(s / 0.4, 0, 1)) + sweep * ease(clamp((s - 0.1) / 0.85, 0, 1));
-          hy = 0.3 * Math.pow(Math.sin(Math.PI * s), 1.2);
-        }
-      }
-      const au = (L.fore ? 0.95 : 0.8) * (hx - nx) - (L.fore ? 0.0 : 0.05);
-      rig.leg(L, au, hx, hy);
+      gait(L.fore ? FORE_GAIT : HIND_GAIT, frac(phi - L.off), G);
+      const au = (L.fore ? 0.8 : 0.7) * (G[0] - L.nx);
+      rig.leg(L, au, G[0], G[1], G[2]);
     }
-    // tail: lifted, waves lagging the body
-    rig.rel(17, 0.12 + 0.1 * Math.sin(TAU * (phi - 0.1)));
-    rig.rel(18, 0.08 * Math.sin(TAU * (phi - 0.24)));
-    rig.rel(19, 0.09 * Math.sin(TAU * (phi - 0.38)));
-    rig.rel(20, 0.1 * Math.sin(TAU * (phi - 0.52)));
+    // tail: streams out level, waves running back along it
+    rig.rel(21, 0.06 + 0.06 * Math.sin(TAU * (phi - 0.1)));
+    rig.rel(22, 0.07 * Math.sin(TAU * (phi - 0.25)));
+    rig.rel(23, 0.08 * Math.sin(TAU * (phi - 0.4)));
+    rig.rel(24, 0.09 * Math.sin(TAU * (phi - 0.55)));
     A.state.x = 1;
     A.state.y = 1;
     A.state.z = 0;
     A.phi = phi;
-    A.speedW = speed * sc;
+    A.speedW = speed;
     return true;
   }
 
@@ -968,16 +1143,18 @@ export class Animals {
     const camPos = new THREE.Vector3().setFromMatrixPosition(cam.matrixWorld);
     const base = T.centre.clone().addScaledVector(T.right, G.ux);
     const k = base.distanceTo(camPos) / Math.max(1, P0.distanceTo(camPos));
-    let sc1 = this.plan.gsc * clamp(Math.pow(k, 0.3), 1, 1.5);
-    let f = 0.4;
+    // about a glyph tall (to the top of the head), standing on the top of its glyph
+    const want = Math.max(this.plan.gsc * clamp(Math.pow(k, 0.3), 1, 1.5), (T.height * 0.9) / 1.42);
+    let sc1 = want;
+    let f = 0.3;
     const E = new THREE.Vector3();
     const head = new THREE.Vector3();
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 14; i++) {
       E.copy(base).addScaledVector(T.up, T.height * f);
       head.copy(E).y += 1.62 * sc1;
       if (head.project(cam).y < 0.94) break;
-      f = Math.max(0.12, f - 0.05);
-      sc1 = Math.max(this.plan.gsc * 0.7, sc1 * 0.95);
+      f = Math.max(0.15, f - 0.045);
+      sc1 = Math.max(want * 0.72, sc1 * 0.96);
     }
     return { E, sc1 };
   }
@@ -988,13 +1165,14 @@ export class Animals {
     const tc = ts - GOAT_IN;
     const T1 = GOAT_DECEL - GOAT_IN;
     const f0 = 1 / 0.4;
-    if (tc < T1) return { x: p.goatX0 + p.goatV0 * tc, phi: f0 * tc, a: 1 };
+    if (tc < T1) return { x: p.goatX0 + p.goatV0 * tc, phi: f0 * tc, a: 1, rate: f0 };
     const u = Math.min(1, (tc - T1) / GOAT_STOP_T);
     const k = 1 - Math.pow(1 - u, 3);
     return {
       x: p.goatX0 + p.goatV0 * (T1 + (GOAT_STOP_T * k) / 3),
       phi: f0 * T1 + f0 * GOAT_STOP_T * (0.5 * u + (0.5 * k) / 3),
       a: Math.pow(1 - u, 2),
+      rate: f0 * (0.5 + 0.5 * Math.pow(1 - u, 2)), // strides per second (d phi / dt)
     };
   }
 
@@ -1017,7 +1195,7 @@ export class Animals {
     const pos = this._v;
     const X = this._r;
     let sc = p.gsc;
-    let w = { a: 0, phi: 0 };
+    let w = { a: 0, phi: 0, rate: 2.5 };
     let leapU = -1;
     let onText = ts >= G.land;
     if (ts < G.leap) {
@@ -1062,10 +1240,11 @@ export class Animals {
     const tb = G.tb;
     const sw = w.a; // gait strength
     const phi = frac(w.phi);
-    const P = 0.4;
     const duty = 0.42;
     const speed = (p.goatV0 / p.gsc) * sw;
-    const sweep = speed * duty * P;
+    // stance hooves stay planted: they travel back exactly as fast as the body goes forward,
+    // also while the strides slow down (the stride period grows as the goat stops)
+    const sweep = (speed * duty) / Math.max(w.rate, 0.5);
     const breath = Math.sin(ts * 2.3);
     rig.rx = 0;
     let ry = sw * 0.025 * Math.cos(2 * TAU * (phi - 0.3)) + 0.004 * breath;
@@ -1184,19 +1363,24 @@ export class Animals {
     const v = this._v;
     const p = this._w;
     const tmp = this._q;
-    // horse
+    // horse: mane and tail shed stardust that hangs in the sky behind it like a meteor's trail
     if (this._horse(ts)) {
       const A = this.horse;
       const sc = this.plan.hsc;
       const back = this._follow(this.plan.right, tmp).normalize().multiplyScalar(-A.speedW);
-      for (let n = 0; n < 3; n++) {
-        const i = A.emitters[Math.floor(r() * A.emitters.length)];
+      const hair = A.hairEmit;
+      const nHair = Math.round(10 * this._dustRate);
+      for (let n = 0; n < nHair + 2; n++) {
+        const fromHair = n < nHair;
+        const list = fromHair ? hair : A.emitters;
+        const i = list[Math.floor(r() * list.length)];
         A.particleWorld(i, p);
-        v.copy(back).multiplyScalar(0.06 + 0.06 * r());
-        v.x += (r() - 0.5) * 0.25 * sc;
-        v.y += (r() - 0.3) * 0.2 * sc;
-        v.z += (r() - 0.5) * 0.25 * sc;
-        D.spawn(p, v, birth, 1.1 + 0.9 * r(), 0, (0.018 + 0.016 * r()) * sc, r(), 0.55 + 0.45 * r());
+        v.copy(back).multiplyScalar(0.03 + 0.05 * r());
+        v.x += (r() - 0.5) * 0.12 * sc;
+        v.y += (r() - 0.4) * 0.12 * sc;
+        v.z += (r() - 0.5) * 0.12 * sc;
+        const spark = r() < 0.14;
+        D.spawn(p, v, birth, fromHair ? 0.7 + 0.8 * r() : 0.5 + 0.5 * r(), spark ? 2 : 0, (spark ? 0.03 : 0.016 + 0.016 * r()) * sc, r(), spark ? 1.1 : 0.5 + 0.5 * r());
       }
       // hoofbeats strike sparks from the air
       if (this._prevPsi) {
@@ -1204,11 +1388,11 @@ export class Animals {
           const psi = frac(A.phi - L.off);
           if (psi < this._prevPsi[li] - 0.5) {
             A.rig.hoof(L, this._h);
-            A.localWorld(this._h[0], 0.0, L.near ? LEG_Z : -LEG_Z, p);
-            for (let n = 0; n < 7; n++) {
+            A.localWorld(this._h[0], this._h[1], L.near ? LEG_Z : -LEG_Z, p);
+            for (let n = 0; n < 6; n++) {
               const a = r() * TAU;
-              v.set(Math.cos(a) * 0.55 * sc, (0.15 + 0.35 * r()) * sc, Math.sin(a) * 0.55 * sc);
-              D.spawn(p, v, birth, 0.45 + 0.4 * r(), 2, (0.02 + 0.015 * r()) * sc, r(), (L.near ? 0.9 : 0.5) * (0.6 + 0.4 * r()));
+              v.set(Math.cos(a) * 0.45 * sc, (0.1 + 0.3 * r()) * sc, Math.sin(a) * 0.45 * sc);
+              D.spawn(p, v, birth, 0.4 + 0.35 * r(), 2, (0.02 + 0.015 * r()) * sc, r(), (L.near ? 0.9 : 0.5) * (0.6 + 0.4 * r()));
             }
           }
         });
@@ -1250,6 +1434,10 @@ export class Animals {
     const frame = renderer.info.render.frame;
     if (frame === this._frame) return;
     this._frame = frame;
+    const now = this.exp.time;
+    const dt = this._lastNow === undefined ? 0 : clamp(now - this._lastNow, 0, 0.1);
+    this._lastNow = now;
+    this._setColors(this.exp.themeId, 1 - Math.exp(-dt * 2.2));
     if (this.t0 === null) return;
     const ts = this.exp.time - this.t0;
     if (ts > this._end()) {

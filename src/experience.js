@@ -9,8 +9,7 @@
 // URL: ?meteor[=progress] keeps a shooting star on screen for stills (see meteors.js).
 import * as THREE from 'three';
 import { generateTree, GLYPHS, CROWN } from './tree.js';
-import { generateScenery } from './scenery.js';
-import { generateLeaves, leafGeometry, LEAF_VS, LEAF_FS } from './leaves.js';
+import { generateScenery, generateSkyStars, milkyWayFrame, SKY, FACING } from './scenery.js';
 import { Meteors } from './meteors.js';
 import { THEMES, QUALITY } from './themes.js';
 import { Post } from './post.js';
@@ -18,7 +17,7 @@ import { Orbit } from './controls.js';
 import { clamp, smoothstep, easeOutCubic, easeInOutCubic } from './util.js';
 import {
   POINTS_VS, POINTS_FS, TREE_VS, TREE_FS, LANTERN_VS, LANTERN_FS,
-  THREAD_VS, THREAD_FS, PETAL_VS, PETAL_FS, QUAD_VS, SKY_FS,
+  THREAD_VS, THREAD_FS, QUAD_VS, SKY_FS, SKYSTAR_VS, SKYSTAR_FS,
 } from './shaders.js';
 
 const TARGET = new THREE.Vector3(0, 4.8, 0);
@@ -32,6 +31,8 @@ function attr(geo, name, array, size) {
   geo.setAttribute(name, new THREE.BufferAttribute(array, size));
 }
 const vecs = (list) => list.map((c) => new THREE.Vector3(...c));
+
+const SHORT_LAND_SHIFT = 0.12;
 
 export class Experience {
   constructor(canvas, opts = {}) {
@@ -66,10 +67,12 @@ export class Experience {
     this.camera = new THREE.PerspectiveCamera(40, 1, 0.1, 500);
     this.scene = new THREE.Scene();
     this.post = new Post(this.renderer);
-    this.orbit = new Orbit(canvas, { onTap: (x, y) => this._tap(x, y) });
+    this.orbit = new Orbit(canvas, { onTap: (x, y) => this._tap(x, y), toView: (x, y) => this.toView(x, y) });
     if (this.params.has('az')) this.orbit.azimuth = Number(this.params.get('az'));
     if (this.params.has('el')) this.orbit.elevation = Number(this.params.get('el'));
     if (this.params.has('zoom')) this.orbit.zoom = Number(this.params.get('zoom'));
+    this._homeEl = this.orbit.elevation; // the fireworks show eases back to this (stageCamera)
+    this._stage = null;
 
     this._initUniforms();
     this._initGlyphs();
@@ -94,6 +97,21 @@ export class Experience {
   }
   _emit(evt, ...args) {
     (this.listeners[evt] || []).forEach((fn) => fn(...args));
+  }
+
+  // On phones that cannot lock the screen, main.js turns the whole page a quarter
+  // (body.fake-landscape): the canvas is then drawn at the turned size and screen
+  // points are mapped into the turned frame (page x = screen y, page y = width - screen x).
+  get turned() {
+    return document.body.classList.contains('fake-landscape');
+  }
+  viewSize() {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    return this.turned ? { w: h, h: w } : { w, h };
+  }
+  toView(x, y) {
+    return this.turned ? [y, window.innerWidth - x] : [x, y];
   }
 
   _isMobile() {
@@ -137,6 +155,12 @@ export class Experience {
       u_flake: { value: this.flake },
       u_pulse: { value: this.pulse },
       u_glyphs: { value: null },
+      // the real sky (scenery.js): the Milky Way's frame, and the turn of the whole sky that sets
+      // the tree's facing for the screen shape (see _updateSky)
+      u_skyRot: { value: 0 },
+      u_bandFrame: { value: new THREE.Matrix3().set(...(([C, B, N]) => [C[0], B[0], N[0], C[1], B[1], N[1], C[2], B[2], N[2]])(milkyWayFrame())) },
+      u_skyDim: { value: 1 },
+      u_treeDim: { value: 1 }, // tree, threads and lanterns (the fireworks countdown dims them)
     };
   }
 
@@ -228,6 +252,8 @@ export class Experience {
       u_band: { value: new THREE.Vector3(...t.band) },
       u_time: this.u.u_time,
       u_fade: this.u.u_fade,
+      u_bandFrame: this.u.u_bandFrame,
+      u_skyRot: this.u.u_skyRot,
     };
     this.skyTargets = {
       u_skyTop: new THREE.Vector3(...t.skyTop),
@@ -291,6 +317,9 @@ export class Experience {
     const tPos = new Float32Array(n * 6);
     const tL = new Float32Array(n * 8);
     const tEnd = new Float32Array(n * 2);
+    // the fling of each lantern (see _swing), written every frame
+    const tSw = new THREE.BufferAttribute(new Float32Array(n * 8), 4).setUsage(THREE.DynamicDrawUsage);
+    const lSw = new THREE.BufferAttribute(new Float32Array(Math.max(n, 1) * 4), 4).setUsage(THREE.DynamicDrawUsage);
     for (let i = 0; i < n; i++) {
       for (let k = 0; k < 2; k++) {
         tPos.set(tree.lanterns.pos.subarray(i * 3, i * 3 + 3), (i * 2 + k) * 3);
@@ -303,6 +332,7 @@ export class Experience {
     attr(g4, 'position', tPos, 3);
     attr(g4, 'aL', tL, 4);
     attr(g4, 'aEnd', tEnd, 1);
+    g4.setAttribute('aSw', tSw);
     add(g4, this.threadMat, THREE.LineSegments);
 
     // Lanterns are solid silk: drawn first with depth, sorted far to near every frame.
@@ -325,6 +355,7 @@ export class Experience {
     attr(g5, 'aScatter', tree.lanterns.scatter, 3);
     attr(g5, 'aL', tree.lanterns.l, 4);
     attr(g5, 'aT', tree.lanterns.t, 4);
+    g5.setAttribute('aSw', lSw);
     const index = new THREE.BufferAttribute(new Uint16Array(Math.max(n, 1)), 1);
     index.setUsage(THREE.DynamicDrawUsage);
     for (let i = 0; i < n; i++) index.array[i] = i;
@@ -336,21 +367,116 @@ export class Experience {
     this.lanternScatter = tree.lanterns.scatter;
     this.lanternOrder = Array.from({ length: n }, (_, i) => i);
     this.lanternDepth = new Float32Array(n);
+    this._initSwing(tree.lanterns, lSw, tSw);
 
-    this.petalMat ||= this._material(PETAL_VS, PETAL_FS);
-    const g6 = new THREE.BufferGeometry();
-    attr(g6, 'position', scenery.petals.pos, 3);
-    attr(g6, 'aP', scenery.petals.p, 4);
-    add(g6, this.petalMat);
+    // Bright stars of the real sky: the Big Dipper, Orion, Sirius, Canopus and a few more.
+    this.skyStarMat ||= this._material(SKYSTAR_VS, SKYSTAR_FS);
+    const stars = generateSkyStars();
+    const g7 = new THREE.BufferGeometry();
+    attr(g7, 'position', new Float32Array(stars.count * 3), 3);
+    attr(g7, 'aD', stars.d, 3);
+    attr(g7, 'aM', stars.m, 1);
+    attr(g7, 'aC', stars.c, 3);
+    add(g7, this.skyStarMat).renderOrder = -1;
 
-    // Fallen leaves on the floor: one instanced draw of small quads lying on the ground.
-    this.leafMat ||= this._material(LEAF_VS, LEAF_FS, { side: THREE.DoubleSide });
-    const leaves = generateLeaves({ density });
-    this.leaves = add(leafGeometry(leaves), this.leafMat, THREE.Mesh);
-
-    this.counts = { ...tree.counts, floorLeaves: leaves.count };
-    this.particleCount = scenery.main.pos.length / 3 + tree.points.pos.length / 3 + n + scenery.petals.pos.length / 3 + leaves.count;
+    this.counts = { ...tree.counts, floor: scenery.main.pos.length / 3 };
+    this.particleCount = scenery.main.pos.length / 3 + tree.points.pos.length / 3 + n + stars.count;
     console.log('[glt] q=' + this.quality.id + ' counts ' + JSON.stringify(this.counts) + ' total ' + this.particleCount);
+  }
+
+  // ---- Lanterns flung by turning the tree ----
+  // Dragging the view reads as spinning the tree, so each lantern is a damped pendulum in the
+  // tree's turning frame: it leans out (centrifugal, ~spin²) and trails behind (drag, ~spin), and
+  // when the spin stops it swings back a few times. Longer threads swing slower; bigger lanterns
+  // react a little less. The slow auto-rotation only gives a faint lean.
+  _initSwing(lan, lSw, tSw) {
+    const n = lan.l.length / 4;
+    const old = this.swing;
+    const st = new Float32Array(n * 6); // lean out, its rate, trail, its rate, tassel x, z
+    if (old && old.n === n) st.set(old.st);
+    const info = new Float32Array(n * 5); // radial x, z, radius, omega0, response
+    const rng = (i) => {
+      const x = Math.sin(i * 127.1 + 311.7) * 43758.5453;
+      return x - Math.floor(x);
+    };
+    for (let i = 0; i < n; i++) {
+      const x = lan.pos[i * 3];
+      const z = lan.pos[i * 3 + 2];
+      const r = Math.hypot(x, z) || 1;
+      const L = lan.l[i * 4];
+      const S = lan.l[i * 4 + 1];
+      info.set([x / r, z / r, r, 2.7 / Math.sqrt(L + 0.49 * S + 0.3), (0.8 + 0.45 * rng(i)) / (0.75 + 0.3 * S)], i * 5);
+    }
+    this.swing = { n, st, info, lSw, tSw, spin: 0, lastAz: null };
+  }
+
+  _swing(dt) {
+    const sw = this.swing;
+    if (!sw || dt <= 0) return;
+    // the tree's apparent spin: the opposite of the camera's turn, smoothed a little
+    const az = this.orbit.azimuth;
+    if (sw.lastAz === null) sw.lastAz = az;
+    const raw = -(az - sw.lastAz) / dt;
+    sw.lastAz = az;
+    sw.spin += (clamp(raw, -14, 14) - sw.spin) * (1 - Math.exp(-dt * 12));
+    const W = sw.spin;
+    const calm = 1 - this.scatter;
+    const { st, info, n } = sw;
+    const la = sw.lSw.array;
+    const ta = sw.tSw.array;
+    const steps = dt > 0.02 ? 2 : 1;
+    const h = dt / steps;
+    for (let i = 0; i < n; i++) {
+      const o = i * 6;
+      const k = i * 5;
+      const rx = info[k];
+      const rz = info[k + 1];
+      const r = info[k + 2];
+      const w0 = info[k + 3];
+      const g = info[k + 4];
+      // steady lean for this spin (tan of the angle), softly limited
+      const outT = 0.5 * Math.tanh((0.0075 * W * W * r * g) / 0.5) * calm;
+      const lagT = -0.5 * Math.tanh((0.032 * W * r * g) / 0.5) * calm;
+      const zeta = 0.16;
+      for (let s = 0; s < steps; s++) {
+        st[o + 1] += (w0 * w0 * (outT - st[o]) - 2 * zeta * w0 * st[o + 1]) * h;
+        st[o] += st[o + 1] * h;
+        st[o + 3] += (w0 * w0 * (lagT - st[o + 2]) - 2 * zeta * w0 * st[o + 3]) * h;
+        st[o + 2] += st[o + 3] * h;
+      }
+      // trail is along the direction of motion: for a spin about +y that is (z, -x) / r
+      const tx = rx * st[o] + rz * st[o + 2];
+      const tz = rz * st[o] - rx * st[o + 2];
+      // the tassel trails the swing: a bit more lean, against the swing's velocity
+      const vx = rx * st[o + 1] + rz * st[o + 3];
+      const vz = rz * st[o + 1] - rx * st[o + 3];
+      const qx = 0.35 * tx - 0.22 * vx;
+      const qz = 0.35 * tz - 0.22 * vz;
+      la[i * 4] = tx;
+      la[i * 4 + 1] = tz;
+      la[i * 4 + 2] = qx;
+      la[i * 4 + 3] = qz;
+      for (let e = 0; e < 2; e++) {
+        ta[i * 8 + e * 4] = tx;
+        ta[i * 8 + e * 4 + 1] = tz;
+      }
+    }
+    sw.lSw.needsUpdate = true;
+    sw.tSw.needsUpdate = true;
+  }
+
+  // ---- Sky ----
+  // The sky is fixed in the world (scenery.js), turned only by the tree's facing for the screen
+  // shape; while the fireworks show plays, the bright stars
+  // step back and a raised gaze returns to the default view at once.
+  _updateSky(dt) {
+    const facing = FACING[this.camera.aspect < 0.8 ? 'portrait' : 'landscape'];
+    this.u.u_skyRot.value = -(facing - SKY.facing) * (Math.PI / 180);
+    const show = !!this.fireworks?.showPlaying;
+    if (show && !this._showSeen) this.orbit.resetLook();
+    this._showSeen = show;
+    const dim = show ? 0.35 : 1;
+    this.u.u_skyDim.value += (dim - this.u.u_skyDim.value) * (1 - Math.exp(-dt * 1.5));
   }
 
   _sortLanterns() {
@@ -379,8 +505,7 @@ export class Experience {
   }
 
   _resize() {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
+    const { w, h } = this.viewSize();
     const dpr = Math.min(window.devicePixelRatio || 1, this.quality.maxDpr, this._dprCap);
     this._dpr = dpr;
     // On 1x screens (and remote desktops) render at 2x and filter down, so the lights stay sharp.
@@ -398,6 +523,12 @@ export class Experience {
     const bh = Math.round(h * dpr * ss);
     this.post.setSize(bw, bh);
     this.camera.aspect = w / h;
+    // Phones on their side (short and wide, turned or for real): the page text takes a column on
+    // the left, so the tree moves right by SHORT_LAND_SHIFT of the width (taps follow, the ray uses
+    // the same projection).
+    this.shortLand = w > h && h < 500;
+    if (this.shortLand) this.camera.setViewOffset(w, h, -SHORT_LAND_SHIFT * w, 0, w, h);
+    else this.camera.clearViewOffset();
     this.camera.updateProjectionMatrix();
     const fov = THREE.MathUtils.degToRad(this.camera.fov);
     const tan = Math.tan(fov / 2);
@@ -430,6 +561,33 @@ export class Experience {
       const key = k.replace('u_', '');
       this.skyTargets[k].set(...t[key]);
     }
+  }
+
+  // Fireworks show: ease the camera back to the standard framing (zoom 1, home elevation) over
+  // about a second, then hold it there (a pinch or wheel only gives a little and springs back),
+  // so the text, the horse and the goat are framed the same at any zoom. Off: free again.
+  stageCamera(on) {
+    const o = this.orbit;
+    this._stage = on ? { t: 0, zoom: o.zoom, el: o.elevation } : null;
+  }
+
+  _stageFrame(dt) {
+    const S = this._stage;
+    if (!S) return;
+    const o = this.orbit;
+    S.t += dt;
+    const k = easeInOutCubic(clamp(S.t / 1.0, 0, 1));
+    if (k < 1) {
+      o.zoom = S.zoom + (1 - S.zoom) * k;
+      o.elevation = S.el + (this._homeEl - S.el) * k;
+    } else {
+      // locked: small give, spring back
+      const back = 1 - Math.exp(-dt * 5);
+      o.zoom = clamp(o.zoom + (1 - o.zoom) * back, 0.94, 1.06);
+      o.elevation = clamp(o.elevation + (this._homeEl - o.elevation) * back, this._homeEl - 0.05, this._homeEl + 0.05);
+    }
+    o.vEl = 0;
+    o.distance = o.baseDistance * o.zoom;
   }
 
   // Helpers for positional sound: distance from the camera and left/right position on screen.
@@ -513,7 +671,8 @@ export class Experience {
   }
 
   _tap(x, y) {
-    const ndc = new THREE.Vector2((x / window.innerWidth) * 2 - 1, -(y / window.innerHeight) * 2 + 1);
+    const { w, h } = this.viewSize();
+    const ndc = new THREE.Vector2((x / w) * 2 - 1, -(y / h) * 2 + 1);
     const ray = new THREE.Raycaster();
     ray.setFromCamera(ndc, this.camera);
     const onTree = this._hitsTree(ray.ray);
@@ -631,8 +790,11 @@ export class Experience {
     }
 
     this.orbit.update(this.frozen ? 0 : dt);
+    this._stageFrame(this.frozen ? 0 : dt);
     this.orbit.apply(this.camera, TARGET);
     this.camera.updateMatrixWorld();
+    this._updateSky(this.frozen ? 0 : dt);
+    this._swing(this.frozen ? 0 : dt);
     this._sortLanterns();
 
     const vp = new THREE.Matrix4().multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
@@ -641,7 +803,7 @@ export class Experience {
 
     this.fireworks?.update(this.time, this.camera, this.u.u_pixelScale.value);
     // shooting stars once the scene is revealed; the fireworks show has the sky to itself
-    this.meteors.update(this.time, this.camera, { live: this._revealSent, quiet: !!this.fireworks?.showPlaying, frozen: this.frozen });
+    this.meteors.update(this.time, this.camera, { live: this._revealSent, quiet: !!this.fireworks?.showPlaying || this.orbit.pointers.size > 0, frozen: this.frozen });
 
     this.post.begin();
     this.renderer.render(this.skyScene, this.skyCam);

@@ -26,7 +26,9 @@ float lightKernel(vec2 q, float px) {
 `;
 
 // ---------------------------------------------------------------- scenery points
-// kinds: 0 galaxy floor, 3 ripple, 4 star, 6 far sky lantern
+// kinds: 0 galaxy floor, 3 ripple, 4 star, 6 far sky lantern, 7 rising spark, 8 Milky Way dust
+// Stars and the Milky Way are world directions placed at a fixed distance from the camera, so
+// they behave like a sky at infinity; near the horizon they sink into the floor's glow.
 export const POINTS_VS = /* glsl */ `
 uniform float u_time;
 uniform float u_pixelScale;
@@ -34,6 +36,8 @@ uniform float u_sizeBoost;
 uniform float u_dpr;
 uniform float u_diskIn;
 uniform float u_fade;
+uniform mat3 u_bandFrame;
+uniform float u_skyRot; // turns the whole sky about the vertical (the tree's facing, scenery.js FACING)
 uniform vec3 u_pal[6];
 uniform vec3 u_lanTop[6];
 uniform vec4 u_pulse; // xyz origin, w age (seconds, <0 = off)
@@ -45,6 +49,16 @@ varying vec3 vColor;
 varying float vKind;
 varying float vPx;
 ${COMMON}
+// Sky seen past the floor: 0 where the line of sight lands on the galaxy floor, rising to 1 just
+// beyond its rim, a little dimmer near the horizon. The floor's rim is the horizon one sees.
+float pastFloor(vec3 d) {
+  float hz = 1.0;
+  if (d.y < 0.0) {
+    vec2 hit = cameraPosition.xz + d.xz * (cameraPosition.y / -d.y);
+    hz = smoothstep(13.0, 20.0, length(hit));
+  }
+  return hz * mix(0.6, 1.0, smoothstep(-0.03, 0.12, d.y));
+}
 void main() {
   float kind = aA.x;
   float gain = aA.z;
@@ -54,6 +68,7 @@ void main() {
   vec3 p = position;
   float vis = 1.0;
   float boost = 0.0;
+  bool sky = false;
 
   if (kind < 0.5) {
     // galaxy floor: differential rotation, spiral inflow during the intro
@@ -63,7 +78,9 @@ void main() {
     p.xz = rot2(p.xz * mix(2.3, 1.0, k), spin + (1.0 - k) * 2.8);
     p.y *= k;
     vis = smoothstep(0.0, 0.6, k);
-    gain *= 0.82 + 0.18 * sin(u_time * (0.8 + speed) + phase * 40.0);
+    float tw = 0.5 + 0.5 * sin(u_time * (0.8 + speed) + phase * 40.0);
+    // most grains breathe softly, the sparkling ones flash now and then
+    gain *= aB.y > 0.5 ? 0.25 + 2.2 * pow(tw, 10.0) : 0.8 + 0.2 * tw;
   } else if (kind < 3.5) {
     // ripples spreading over the floor
     float span = 12.0;
@@ -73,16 +90,38 @@ void main() {
     vis = smoothstep(1.7, 3.2, r) * (1.0 - smoothstep(7.5, 13.7, r)) * u_diskIn;
     p = vec3(cos(ang) * rr, 0.015, sin(ang) * rr);
   } else if (kind < 4.5) {
-    vis = u_fade;
+    sky = true;
+    vec3 d = normalize(p);
+    d.xz = rot2(d.xz, u_skyRot);
+    p = cameraPosition + d * length(position);
+    vis = u_fade * pastFloor(d);
     gain *= 0.62 + 0.38 * sin(u_time * (0.8 + speed * 1.7) + phase * 60.0);
-  } else {
+  } else if (kind < 6.5) {
     // far sky lanterns rising
-    float y = mod(p.y + u_time * speed, 50.0) - 4.0;
+    float y = mod(p.y + u_time * speed, 70.0) - 4.0;
     p.y = y;
-    p.x += sin(u_time * 0.2 + phase * 20.0) * 1.2;
-    p.z += cos(u_time * 0.17 + phase * 13.0) * 1.2;
-    vis = u_fade * smoothstep(-4.0, 3.0, y) * (1.0 - smoothstep(34.0, 46.0, y));
+    p.x += sin(u_time * 0.2 + phase * 20.0) * 1.6;
+    p.z += cos(u_time * 0.17 + phase * 13.0) * 1.6;
+    vis = u_fade * smoothstep(-2.0, 8.0, y) * (1.0 - smoothstep(48.0, 64.0, y));
     gain *= 0.85 + 0.15 * sin(u_time * 7.0 + phase * 30.0) * sin(u_time * 3.1 + phase * 11.0);
+  } else if (kind < 7.5) {
+    // sparks rising slowly around the roots, curling with the floor's swirl
+    float life = fract(p.y + u_time * speed * 0.18);
+    float h = life * 4.2;
+    float ang = p.x + u_time * 0.05 + life * 1.2;
+    float r = p.z * (1.0 + 0.12 * life);
+    p = vec3(cos(ang) * r, 0.05 + h, sin(ang) * r);
+    p.x += sin(u_time * 0.7 + phase * 30.0) * 0.12;
+    vis = smoothstep(0.0, 0.12, life) * (1.0 - smoothstep(0.55, 1.0, life)) * smoothstep(0.5, 1.0, u_diskIn);
+    gain *= 0.7 + 0.3 * sin(u_time * 3.0 + phase * 50.0);
+  } else {
+    // Milky Way dust, in band coordinates
+    sky = true;
+    vec3 d = u_bandFrame * p;
+    d.xz = rot2(d.xz, u_skyRot);
+    p = cameraPosition + d * aB.y;
+    vis = u_fade * pastFloor(d);
+    gain *= 0.7 + 0.3 * sin(u_time * (0.6 + speed) + phase * 60.0);
   }
 
   if (u_pulse.w >= 0.0 && kind < 3.5) {
@@ -96,22 +135,24 @@ void main() {
 
   vec4 mv = modelViewMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * mv;
+  float depth = -mv.z;
   float px = aB.x * u_pixelScale * u_sizeBoost / max(gl_Position.w, 0.1);
   float fade = 1.0;
   if (px < 1.5) {
     fade = (px / 1.5) * (px / 1.5);
     px = 1.5;
   }
-  float cap = kind < 3.5 ? 3.2 * u_dpr : (kind > 5.5 ? 96.0 : 42.0);
+  // Nothing near the camera may bloom into a big blob: hard size caps, and fade out up close.
+  float cap = sky ? 42.0 : (kind > 5.5 && kind < 6.5 ? 14.0 * u_dpr : 3.2 * u_dpr);
   gl_PointSize = min(px, cap);
   vPx = gl_PointSize;
+  if (!sky) fade *= smoothstep(2.0, 5.0, depth);
 
   vec3 base = u_pal[int(aA.y + 0.5)];
   float l = dot(base, vec3(0.3333));
   vec3 col = mix(base, vec3(l * 1.25 + 0.35), tint);
-  if (kind > 5.5) col = mix(u_lanTop[0], vec3(2.6, 1.9, 1.0), 0.35);
-  float depth = -mv.z;
-  float haze = (kind > 3.5 && kind < 4.5) ? 1.0 : mix(1.1, 0.68, clamp((depth - 10.0) / 30.0, 0.0, 1.0));
+  if (kind > 5.5 && kind < 6.5) col = mix(u_lanTop[0], vec3(2.6, 1.9, 1.0), 0.35);
+  float haze = sky ? 1.0 : mix(1.1, 0.68, clamp((depth - 10.0) / 30.0, 0.0, 1.0));
   vColor = col * gain * vis * fade * haze * (1.0 + boost);
   vKind = kind;
 }
@@ -127,10 +168,10 @@ void main() {
   float rr = dot(q, q);
   if (rr > 1.0) discard;
   float g;
-  if (vKind > 5.5) {
+  if (vKind > 5.5 && vKind < 6.5) {
     vec2 s = q * vec2(1.75, 1.2);
     g = exp(-dot(s, s) * 3.0) * 1.2 + 0.12 * exp(-rr * 3.0);
-  } else if (vKind > 3.5) {
+  } else if (vKind > 3.5 && vKind < 4.5 || vKind > 7.5) {
     g = exp(-rr * 22.0) + 0.03 * exp(-rr * 3.0);
   } else {
     g = lightKernel(q, vPx);
@@ -243,13 +284,14 @@ void main() {
 `;
 
 export const TREE_FS = /* glsl */ `
+uniform float u_treeDim; // lights down for the fireworks countdown (1 = normal)
 varying vec3 vColor;
 varying float vPx;
 ${LIGHT_KERNEL}
 void main() {
   vec2 q = gl_PointCoord * 2.0 - 1.0;
   if (dot(q, q) > 1.0) discard;
-  gl_FragColor = vec4(vColor * lightKernel(q, vPx), 1.0);
+  gl_FragColor = vec4(vColor * (lightKernel(q, vPx) * u_treeDim), 1.0);
 }
 `;
 
@@ -260,6 +302,7 @@ uniform float u_ignite;
 uniform float u_scatter;
 uniform float u_wind;
 attribute vec4 aL; // thread length, sprite size, phase, ignite order
+attribute vec4 aSw; // fling from turning the tree (world x, z offsets per unit drop), tassel lag x, z
 vec3 swingDir(float phase, float len, out float tilt) {
   float w = 1.25 / sqrt(max(len, 0.15) + 0.6);
   float ax = 0.07 * sin(u_time * w + phase * 6.2831) + u_wind * 0.1 * sin(u_time * 0.4 + phase * 3.0);
@@ -268,6 +311,8 @@ vec3 swingDir(float phase, float len, out float tilt) {
   d.yz = rot2(d.yz, ax);
   d.xy = rot2(d.xy, az);
   tilt = az;
+  // the fling: the lantern leans out and back as if the tree were spinning (Experience._swing)
+  d = normalize(d / max(-d.y, 0.3) + vec3(aSw.x, 0.0, aSw.y));
   return d;
 }
 float litAmount() {
@@ -295,9 +340,17 @@ varying vec3 vGold;
 varying vec3 vTassel;
 varying vec4 vInfo; // shape, glyph, seed, opacity
 varying float vTilt;
+varying float vBend;
 varying float vPx;
+uniform vec2 u_res;
 ${COMMON}
 ${LANTERN_COMMON}
+// Screen angle (counter-clockwise from straight down) of the world direction d hanging from p.
+float screenAngle(vec3 p, vec3 d, vec4 cP, float fallback) {
+  vec4 cQ = projectionMatrix * modelViewMatrix * vec4(p + d * 0.3, 1.0);
+  vec2 v = (cQ.xy / cQ.w - cP.xy / cP.w) * u_res;
+  return dot(v, v) > 1e-6 ? atan(v.x, -v.y) : fallback;
+}
 void main() {
   float lit = litAmount();
   if (lit <= 0.0) {
@@ -314,6 +367,11 @@ void main() {
   if (u_scatter > 0.001) p = floatUp(p, aScatter, aL.z);
   vec4 mv = modelViewMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * mv;
+  // turn the sprite so its hook points back up the thread as seen on screen
+  float ang = screenAngle(p, d, gl_Position, tilt);
+  vec3 dl = normalize(d + vec3(aSw.z, 0.0, aSw.w));
+  vBend = clamp(screenAngle(p, dl, gl_Position, ang) - ang, -0.7, 0.7);
+  tilt = mix(ang, tilt, smoothstep(0.0, 1.0, u_scatter));
   gl_PointSize = clamp(aL.y * u_pixelScale / max(gl_Position.w, 0.1), 2.0, 480.0);
   float flick = lit < 1.0
     ? (0.45 + 0.55 * lit) * (0.8 + 0.2 * sin(u_time * 41.0 + aL.z * 90.0))
@@ -333,12 +391,14 @@ void main() {
 
 export const LANTERN_FS = /* glsl */ `
 uniform sampler2D u_glyphs;
+uniform float u_treeDim;
 varying vec3 vTop;
 varying vec3 vBot;
 varying vec3 vGold;
 varying vec3 vTassel;
 varying vec4 vInfo;
 varying float vTilt;
+varying float vBend;
 varying float vPx;
 
 // Coverage of a signed distance with a one-pixel edge at any zoom.
@@ -355,8 +415,9 @@ vec4 over(vec4 dst, vec3 col, float a) {
 void main() {
   vec2 q = gl_PointCoord * 2.0 - 1.0;
   q.y = -q.y;
-  // swing about the hook at the top of the sprite
-  vec2 pivot = vec2(0.0, 0.98);
+  // the sprite sits on the lantern's centre, so it turns about the centre (everything it draws
+  // lies inside the unit circle, so nothing is cut off)
+  vec2 pivot = vec2(0.0, 0.0);
   float cs = cos(vTilt);
   float sn = sin(vTilt);
   vec2 rq = q - pivot;
@@ -431,6 +492,11 @@ void main() {
   float hook = fill(sdBox(q - vec2(0.0, (topY + 0.99) * 0.5), vec2(hookW, (0.99 - topY) * 0.5), 0.0));
   float knotY = botY - 0.075;
   float knot = fill(length(q - vec2(0.0, knotY)) - 0.038);
+  // the tassel trails the swing a little (secondary motion about the knot)
+  vec2 kq = q - vec2(0.0, knotY);
+  float bc = cos(-vBend);
+  float bs = sin(-vBend);
+  q = vec2(bc * kq.x - bs * kq.y, bs * kq.x + bc * kq.y) + vec2(0.0, knotY);
   float fLen = min(0.36, knotY + 0.94);
   float fy = clamp((knotY - 0.03 - q.y) / fLen, 0.0, 1.0);
   float fw = 0.022 + 0.05 * fy;
@@ -445,7 +511,7 @@ void main() {
   acc = over(acc, vGold * 0.5 + silk * 0.12, max(capT, capB));
   acc *= vInfo.w;
   if (acc.a < 0.004) discard;
-  gl_FragColor = acc;
+  gl_FragColor = vec4(acc.rgb * u_treeDim, acc.a);
 }
 `;
 
@@ -469,64 +535,59 @@ void main() {
 `;
 
 export const THREAD_FS = /* glsl */ `
+uniform float u_treeDim;
 varying vec3 vColor;
 void main() {
-  gl_FragColor = vec4(vColor, 1.0);
+  gl_FragColor = vec4(vColor * u_treeDim, 1.0);
 }
 `;
 
-// ---------------------------------------------------------------- drifting flakes (gold leaf / petals)
-export const PETAL_VS = /* glsl */ `
+// ---------------------------------------------------------------- bright stars
+// The real bright stars of that night (scenery.js generateSkyStars); brighter ones get a bigger
+// core and a soft halo.
+export const SKYSTAR_VS = /* glsl */ `
 uniform float u_time;
-uniform float u_pixelScale;
-uniform float u_sizeBoost;
 uniform float u_fade;
-uniform vec3 u_flake;
-attribute vec4 aP; // fall speed, phase, size, spin
+uniform float u_dpr;
+uniform float u_skyDim;
+uniform float u_skyRot;
+attribute vec3 aD; // world direction
+attribute float aM; // magnitude
+attribute vec3 aC;
 varying vec3 vColor;
-varying vec2 vRot;
+varying float vHalo;
+${COMMON}
 void main() {
-  float ph = aP.y * 6.2831;
-  float H = 10.5;
-  float fall = mod(position.y - u_time * aP.x, H);
-  vec3 p = vec3(position.x, fall, position.z);
-  float drop = H - fall;
-  p.x += sin(u_time * 0.5 + ph) * 0.5 + drop * 0.12 * cos(ph * 3.0);
-  p.z += cos(u_time * 0.43 + ph * 1.7) * 0.45 + drop * 0.12 * sin(ph * 3.0);
-  float vis = smoothstep(0.0, 0.5, fall) * (1.0 - smoothstep(9.0, 10.4, fall)) * u_fade;
-  vec4 mv = modelViewMatrix * vec4(p, 1.0);
+  vec3 d = aD;
+  d.xz = rot2(d.xz, u_skyRot);
+  vec4 mv = modelViewMatrix * vec4(cameraPosition + d * 150.0, 1.0);
   gl_Position = projectionMatrix * mv;
-  float px = aP.z * u_pixelScale * u_sizeBoost / max(gl_Position.w, 0.1);
-  float f = 1.0;
-  if (px < 2.0) {
-    f = (px / 2.0) * (px / 2.0);
-    px = 2.0;
+  float flux = pow(2.512, -aM);
+  // the core is ~0.2 of the sprite: about 6 css px wide for Sirius, 2.5 for the 2nd magnitude
+  gl_PointSize = clamp(10.0 + 11.0 * pow(flux, 0.45), 9.0, 32.0) * u_dpr;
+  float tw;
+  if (aM < 0.0) {
+    // Sirius scintillates: a quick, uneven shimmer
+    tw = 0.86 + 0.1 * sin(u_time * 9.0) * sin(u_time * 5.3 + 1.0) + 0.06 * sin(u_time * 17.0);
+  } else {
+    tw = 0.93 + 0.07 * sin(u_time * (1.3 + aD.x) + aD.z * 30.0);
   }
-  gl_PointSize = min(px, 64.0);
-  float spin = u_time * aP.w + ph * 2.0;
-  float glint = 0.12 + 1.7 * pow(abs(sin(spin * 1.3)), 8.0);
-  vColor = u_flake * 0.3 * vis * f * glint;
-  vRot = vec2(u_time * aP.w * 0.8 + ph, abs(cos(spin)) * 0.8 + 0.2);
+  float gain = 1.0 + 1.1 * pow(flux, 0.5);
+  vColor = aC * gain * tw * u_fade * u_skyDim * smoothstep(-0.005, 0.06, d.y);
+  vHalo = clamp(0.25 + 0.35 * pow(flux, 0.5), 0.0, 1.0);
 }
 `;
 
-export const PETAL_FS = /* glsl */ `
+export const SKYSTAR_FS = /* glsl */ `
 varying vec3 vColor;
-varying vec2 vRot;
+varying float vHalo;
 void main() {
   vec2 q = gl_PointCoord * 2.0 - 1.0;
-  float c = cos(vRot.x);
-  float s = sin(vRot.x);
-  q = vec2(c * q.x - s * q.y, s * q.x + c * q.y);
-  q.x /= vRot.y;
-  float w = 0.42 + 0.2 * (q.y * 0.5 + 0.5);
-  float d = length(vec2(q.x / w, q.y / 0.85));
-  float body = clamp(0.5 - (d - 0.9) / max(fwidth(d), 1e-4), 0.0, 1.0);
-  float nd = length(q - vec2(0.0, 0.86)) - 0.12;
-  float notch = clamp(0.5 + nd / max(fwidth(nd), 1e-4), 0.0, 1.0);
-  float a = body * notch;
-  if (a < 0.003) discard;
-  gl_FragColor = vec4(vColor * a * (0.75 + 0.25 * (1.0 - d)), 1.0);
+  float rr = dot(q, q);
+  if (rr > 1.0) discard;
+  float core = exp(-rr * 16.0);
+  float halo = exp(-rr * 3.5) * 0.1 * vHalo;
+  gl_FragColor = vec4(vColor * (core + halo), 1.0);
 }
 `;
 
@@ -548,6 +609,8 @@ uniform vec3 u_horizonGlow;
 uniform vec3 u_band;
 uniform float u_time;
 uniform float u_fade;
+uniform mat3 u_bandFrame;
+uniform float u_skyRot;
 varying vec2 vUv;
 float hash(vec3 p) {
   p = fract(p * 0.3183099 + 0.1);
@@ -577,12 +640,31 @@ void main() {
   float h = dir.y;
   vec3 col = mix(u_skyHorizon, u_skyTop, smoothstep(-0.05, 0.55, h));
   col += u_horizonGlow * exp(-abs(h - 0.02) * 9.0);
-  vec3 n = normalize(vec3(0.62, 0.42, 0.66));
-  float b = dot(dir, n);
-  float band = exp(-b * b * 64.0) + 0.35 * exp(-b * b * 14.0);
-  float cloud = fbm(dir * 3.6 + vec3(0.0, 0.0, u_time * 0.004));
-  float dust = fbm(dir * 8.0 + 11.0);
-  col += u_band * band * (0.12 + 2.6 * cloud * cloud * cloud) * (1.0 - 0.7 * smoothstep(0.42, 0.72, dust)) * smoothstep(-0.05, 0.25, h);
+  // The Milky Way in galactic coordinates (u = longitude, v = latitude): a soft glow that follows
+  // the star dust, grainy clouds, the dark rift (same curve as laneAt in scenery.js) on the
+  // Cygnus side only; the winter half, towards the anticentre, is the fainter one.
+  vec3 ld = dir;
+  float sc = cos(u_skyRot);
+  float ss = sin(u_skyRot);
+  ld.xz = vec2(sc * dir.x + ss * dir.z, -ss * dir.x + sc * dir.z);
+  vec3 bl = transpose(u_bandFrame) * ld;
+  float v = asin(clamp(bl.z, -1.0, 1.0));
+  float u = atan(bl.y, bl.x);
+  float wob = 1.0 + 0.25 * sin(u * 3.1 + 0.4) + 0.15 * sin(u * 7.3);
+  float vw = v / wob;
+  float glow = exp(-vw * vw / (2.0 * 0.045 * 0.045)) + 0.3 * exp(-vw * vw / (2.0 * 0.11 * 0.11));
+  float cloud = fbm(vec3(u * 9.0, v * 22.0, 3.0));
+  float grain = fbm(vec3(u * 30.0, v * 60.0, 7.0));
+  float lc = 0.012 * sin(u * 2.3 + 0.7) + 0.006 * sin(u * 5.1);
+  float lw = 0.015 + 0.006 * sin(u * 3.7 + 1.3);
+  float ls = 0.55 + 0.45 * sin(u * 1.9 + 2.1);
+  float lane = exp(-pow((v - lc) / lw, 2.0)) * ls * smoothstep(0.35, 0.6, fbm(vec3(u * 14.0, v * 30.0, 1.0)) + 0.25);
+  lane *= 1.0 - smoothstep(1.2, 1.9, abs(u));
+  float rich = 0.45 + 0.55 * (0.5 + 0.5 * cos(u));
+  float mw = glow * (0.25 + 1.5 * cloud * cloud) * (0.75 + 0.5 * grain) * (1.0 - 0.8 * lane) * rich;
+  float past = 1.0;
+  if (h < 0.0) past = smoothstep(13.0, 20.0, length(u_camPos.xz + dir.xz * (u_camPos.y / -h)));
+  col += u_band * mw * 4.0 * past * mix(0.6, 1.0, smoothstep(-0.03, 0.12, h));
   col *= mix(0.2, 1.0, u_fade);
   gl_FragColor = vec4(col, 1.0);
 }

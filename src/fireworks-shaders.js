@@ -28,6 +28,67 @@
 //   6 ROCKET     like GLITTER with a rocket envelope
 //   7 CROSSETTE  STREAK that splits into four        aX = split velocity, +-split time
 
+// Shared tail of the vertex shaders: projects pA (and pB) and sets up the capsule sprite.
+// Expects pA, pB, cA, cB, size, lwA, lwB, head, haloAmp, cap, onTop and sprMax (flash sprite px cap).
+const SEGMENT = /* glsl */ `
+  if (cA.r + cA.g + cA.b + cB.r + cB.g + cB.b < 1e-4) HIDE
+
+  vec4 clipA = projectionMatrix * modelViewMatrix * vec4(pA, 1.0);
+  if (clipA.w < 0.1) HIDE
+  float gain = u_gain;
+  float px = size * u_pixelScale / clipA.w;
+
+  if (cap > 2.5) {
+    float spr = min(px, sprMax);
+    gl_Position = clipA;
+    gl_PointSize = spr;
+    vColA = cA * gain;
+    vColB = vColA;
+    vSeg = vec4(0.0);
+    vRad = vec4(0.0);
+    vMisc = vec3(spr, cap, 0.0);
+    return;
+  }
+
+  vec4 clipB = projectionMatrix * modelViewMatrix * vec4(pB, 1.0);
+  vec2 hres = 0.5 * u_res;
+  vec2 sA = clipA.xy / clipA.w * hres;
+  vec2 sB = clipB.w > 0.1 ? clipB.xy / clipB.w * hres : sA;
+
+  // Keep cores crisp: clamp the diameter, and fade (by area) instead of shrinking below
+  // the minimum so distant sparks do not shimmer.
+  if (px < u_px.x) {
+    float f = px / u_px.x;
+    gain *= f * f;
+    px = u_px.x;
+  }
+  px = min(px, u_px.y);
+  float rA = 0.5 * px;
+  float hr = rA * 1.6 + 0.8 * u_px.w;
+  float ext = haloAmp > 0.001 ? 1.9 * hr + 1.0 : max(rA * max(lwA, head), 0.5) + 1.5;
+  vec2 d = sB - sA;
+  float L = length(d);
+  float maxL = max(u_px.z - 2.0 * ext, 0.0);
+  if (L > maxL) {
+    d *= maxL / L;
+    sB = sA + d;
+    L = maxL;
+  }
+  if (cap > 1.5) gain *= smoothstep(0.2, 1.2, L);
+  vec2 c = 0.5 * (sA + sB);
+  float spr = max(abs(d.x), abs(d.y)) + 2.0 * ext;
+  // Text sparks stay where they are on screen but are never hidden behind the tree, so the
+  // greeting stays readable.
+  float zc = onTop > 0.5 ? -0.999 * clipA.w : clipA.z;
+  gl_Position = vec4(c / hres * clipA.w, zc, clipA.w);
+  gl_PointSize = spr;
+  vSeg = vec4(sA - c, sB - c);
+  vRad = vec4(rA * lwA, rA * lwB, hr, haloAmp);
+  vColA = cA * gain;
+  vColB = cB * gain;
+  vMisc = vec3(spr, cap, head * rA);
+`;
+
 export const FW_VS = /* glsl */ `
 uniform float u_time;
 uniform float u_pixelScale;
@@ -328,63 +389,11 @@ void main() {
     haloAmp = 0.2;
   }
 
-  if (cA.r + cA.g + cA.b + cB.r + cB.g + cB.b < 1e-4) HIDE
-
-  vec4 clipA = projectionMatrix * modelViewMatrix * vec4(pA, 1.0);
-  if (clipA.w < 0.1) HIDE
-  float gain = u_gain;
-  float px = size * u_pixelScale / clipA.w;
-
-  if (cap > 2.5) {
-    float spr = min(px, u_px.z);
-    gl_Position = clipA;
-    gl_PointSize = spr;
-    vColA = cA * gain;
-    vColB = vColA;
-    vSeg = vec4(0.0);
-    vRad = vec4(0.0);
-    vMisc = vec3(spr, cap, 0.0);
-    return;
-  }
-
-  vec4 clipB = projectionMatrix * modelViewMatrix * vec4(pB, 1.0);
-  vec2 hres = 0.5 * u_res;
-  vec2 sA = clipA.xy / clipA.w * hres;
-  vec2 sB = clipB.w > 0.1 ? clipB.xy / clipB.w * hres : sA;
-
-  // Keep cores crisp: clamp the diameter, and fade (by area) instead of shrinking below
-  // the minimum so distant sparks do not shimmer.
-  if (px < u_px.x) {
-    float f = px / u_px.x;
-    gain *= f * f;
-    px = u_px.x;
-  }
-  px = min(px, u_px.y);
-  float rA = 0.5 * px;
-  float hr = rA * 1.6 + 0.8 * u_px.w;
-  float ext = haloAmp > 0.001 ? 1.9 * hr + 1.0 : max(rA * max(lwA, head), 0.5) + 1.5;
-  vec2 d = sB - sA;
-  float L = length(d);
-  float maxL = max(u_px.z - 2.0 * ext, 0.0);
-  if (L > maxL) {
-    d *= maxL / L;
-    sB = sA + d;
-    L = maxL;
-  }
-  if (cap > 1.5) gain *= smoothstep(0.2, 1.2, L);
-  vec2 c = 0.5 * (sA + sB);
-  float spr = max(abs(d.x), abs(d.y)) + 2.0 * ext;
-  // Text sparks stay where they are on screen but are never hidden behind the tree, so the
-  // greeting stays readable.
-  float zc = abs(mode - 3.0) < 0.5 ? -0.999 * clipA.w : clipA.z;
-  gl_Position = vec4(c / hres * clipA.w, zc, clipA.w);
-  gl_PointSize = spr;
-  vSeg = vec4(sA - c, sB - c);
-  vRad = vec4(rA * lwA, rA * lwB, hr, haloAmp);
-  vColA = cA * gain;
-  vColB = cB * gain;
-  vMisc = vec3(spr, cap, head * rA);
-}
+  float onTop = abs(mode - 3.0) < 0.5 ? 1.0 : 0.0;
+  // flash sprites carry their own size cap (CSS px, aX.x): a burst flash stays a soft glint on
+  // screen however close the camera is, never a big blob of light
+  float sprMax = cap > 2.5 && aX.x > 0.0 ? aX.x * u_px.w : u_px.z;
+${SEGMENT}}
 `;
 
 export const FW_FS = /* glsl */ `
@@ -426,4 +435,146 @@ void main() {
   float halo = vRad.w * exp(-hd * hd / (vRad.z * vRad.z)) * inside;
   gl_FragColor = vec4(col * cov + vColA * halo, 1.0);
 }
+`;
+
+// Countdown: one cloud of glyph sparks that forms 三, flows into 二 and 一, then bursts.
+// The digits are laid out in a camera-facing frame (u_centre + right/up/back * u_scale), so
+// they keep their place on screen while the camera settles; local units: height of 三 = 1.
+//   position  P3 (三)          aB  P2.xyz (二), seed
+//   aD        P1.xyz (一), colour mix   aE  burst direction xyz, speed factor
+export const CD_VS = /* glsl */ `
+uniform float u_time;
+uniform float u_cd;       // countdown time (s), < 0: hidden
+uniform float u_pixelScale;
+uniform vec2 u_res;
+uniform float u_gain;
+uniform vec4 u_px;
+uniform vec3 u_centre;
+uniform vec3 u_right;
+uniform vec3 u_up;
+uniform vec3 u_back;
+uniform float u_scale;    // world units per digit height
+uniform float u_size;     // spark diameter (world)
+uniform float u_gl;       // gravity in digit heights / s^2
+uniform vec3 u_colA;
+uniform vec3 u_colB;
+uniform vec3 u_dens;      // brightness of 三, 二, 一 (denser numerals are dimmed a little)
+
+attribute vec4 aB;
+attribute vec4 aD;
+attribute vec4 aE;
+attribute vec3 aG;        // how near the stroke outline the spark sits in 三, 二, 一 (0 inside .. 1 edge)
+
+varying vec3 vColA;
+varying vec3 vColB;
+varying vec4 vSeg;
+varying vec4 vRad;
+varying vec3 vMisc;
+
+#define HIDE { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 0.0; return; }
+
+const float FLY = 0.72;
+const float MORPH = 0.62;
+const float BURST = 3.0;
+const vec3 EMBER = vec3(1.0, 0.36, 0.08);
+const vec3 HOT = vec3(1.0, 0.93, 0.8);
+
+float hash11(float p) {
+  p = fract(p * 0.1031);
+  p *= p + 33.33;
+  p *= p + p;
+  return fract(p);
+}
+float hash21(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+float ease3(float x) {
+  x = clamp(x, 0.0, 1.0);
+  return x < 0.5 ? 4.0 * x * x * x : 1.0 - pow(-2.0 * x + 2.0, 3.0) * 0.5;
+}
+
+// Flight from a to b: the sparks of a stroke slide along it together (a shared sideways sweep,
+// a little faster for some), dip in depth, and only a light wobble of their own.
+vec3 flow(vec3 a, vec3 b, float f, float s, float dirX) {
+  float sweep = dirX * (0.16 + 0.12 * hash11(s * 41.3));
+  vec3 off = vec3(sweep, 0.0, 0.0) + vec3(cos(s * 71.0), sin(s * 53.0), 1.6 * sin(s * 29.0)) * 0.03;
+  return mix(a, b, f) + off * sin(3.14159265 * f);
+}
+
+float fDigit1;
+float fDigit2;
+vec3 cdPos(float t, out float burstAge, out float morphing) {
+  float seed = aB.w;
+  float d = 0.12 * hash11(seed * 7.7);
+  burstAge = -1.0;
+  morphing = 0.0;
+  float x = clamp(t / FLY, 0.0, 1.0);
+  float f0 = (1.0 - exp(-4.6 * x)) / (1.0 - exp(-4.6));
+  vec3 p = mix(aE.xyz * 0.05, position, f0);
+  float f1 = ease3((t - 1.0 - d) / MORPH);
+  if (f1 > 0.0) p = flow(position, aB.xyz, f1, seed, 1.0);
+  float f2 = ease3((t - 2.0 - d) / MORPH);
+  if (f2 > 0.0) p = flow(aB.xyz, aD.xyz, f2, seed + 0.37, -1.0);
+  morphing = sin(3.14159265 * f1) + sin(3.14159265 * f2);
+  fDigit1 = f1;
+  fDigit2 = f2;
+  float s = t - BURST - 0.05 * hash11(seed * 3.3);
+  if (s > 0.0) {
+    float k = 2.3;
+    float a = (1.0 - exp(-k * s)) / k;
+    p = aD.xyz + aE.xyz * aE.w * a - vec3(0.0, u_gl * (s - a) / k, 0.0);
+    burstAge = s;
+  }
+  return p;
+}
+
+void main() {
+  float t = u_cd;
+  if (t < 0.0) HIDE
+  float seed = aB.w;
+  float life = 1.15 + 0.7 * hash11(seed * 13.1);
+  if (t > BURST + 0.05 + life) HIDE
+  float ba;
+  float mo;
+  float bb;
+  float mb;
+  vec3 qb = cdPos(max(t - 0.03 - (t > BURST ? 0.015 : 0.0), 0.0), bb, mb);
+  vec3 qa = cdPos(t, ba, mo);
+  float dens = mix(mix(u_dens.x, u_dens.y, fDigit1), u_dens.z, fDigit2);
+  // brush strokes: a bright rim and a softer inside, so the shape of each stroke reads
+  float edge = mix(mix(aG.x, aG.y, fDigit1), aG.z, fDigit2);
+  dens *= ba < 0.0 ? 0.55 + 0.75 * edge : 1.0;
+  vec3 pA = u_centre + (u_right * qa.x + u_up * qa.y + u_back * qa.z) * u_scale;
+  vec3 pB = u_centre + (u_right * qb.x + u_up * qb.y + u_back * qb.z) * u_scale;
+
+  vec3 base = mix(u_colA, u_colB, aD.w);
+  float tw = hash21(vec2(seed * 53.0, floor(u_time * 7.0 + seed * 17.0)));
+  float glint = step(0.975, hash21(vec2(seed * 71.0, floor(u_time * 12.0 + seed * 5.0))));
+  vec3 col = mix(base, HOT * 2.0, exp(-t * 5.5) * 0.7);
+  float b;
+  if (ba < 0.0) {
+    b = smoothstep(0.0, 0.06, t) * (0.42 + 0.58 * smoothstep(0.3, 0.95, t / FLY));
+    if (t > FLY) b *= 0.725 + 0.41 * tw + glint * 1.3;
+    // a little hotter while flowing from one digit to the next
+    col = mix(col, HOT * 2.1, 0.3 * mo);
+    b *= 1.0 + 0.25 * mo;
+  } else {
+    float xb = ba / life;
+    col = mix(base, HOT * 2.1, 0.75 * exp(-ba * 9.0));
+    col = mix(col, EMBER * dot(base, vec3(0.3333)) * 0.85, smoothstep(0.1, 0.9, xb));
+    b = pow(max(1.0 - xb, 0.0), 1.3) * (0.8 + 0.4 * tw) * (1.0 + 0.7 * exp(-ba * 10.0));
+  }
+  vec3 cA = col * b * dens;
+  vec3 cB = cA * 0.3;
+  float size = u_size * (ba > 0.0 ? 1.0 - 0.35 * clamp(ba / life, 0.0, 1.0) : 1.0);
+  float head = 1.0;
+  float lwA = 0.36;
+  float lwB = 0.25;
+  float haloAmp = 0.07;
+  float cap = 0.0;
+  float onTop = 1.0;
+  float sprMax = u_px.z;
+${SEGMENT}}
 `;

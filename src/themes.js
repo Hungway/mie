@@ -119,31 +119,32 @@ export const THEMES = {
     band: [0.005, 0.007, 0.011],
     ui: '#d9ece4',
   },
-  // 紫气东来: amethyst foliage on gold branches under a violet night, lanterns in lilac, rose gold and moon white.
+  // 紫气东来: amethyst foliage on rose-champagne branches under a violet night (gold looked harsh
+  // beside the purple), lanterns in lilac, peach rose, champagne and moon white.
   violet: {
     id: 'violet',
     name: '紫气东来',
     swatch: 'linear-gradient(135deg, #e6d6f7 0%, #8f6bd3 100%)',
     palette: [
-      [1.95, 1.36, 0.6],
-      [0.6, 0.3, 0.68],
+      [1.98, 1.52, 1.45],
+      [0.64, 0.38, 0.6],
       [1.12, 0.6, 2.05],
       [1.78, 1.32, 2.4],
       [2.15, 2.1, 2.5],
       [0.7, 0.06, 0.24],
     ],
     lanTop: [
-      [2.05, 0.95, 0.7],
+      [2.05, 1.08, 1.0],
       [1.95, 0.85, 1.7],
-      [2.05, 1.62, 0.8],
+      [2.05, 1.72, 1.3],
       [2.05, 1.92, 2.15],
       [1.4, 1.38, 2.25],
       [1.55, 0.85, 2.2],
     ],
     lanBot: [
-      [1.8, 0.66, 0.52],
+      [1.8, 0.76, 0.78],
       [1.6, 0.58, 1.5],
-      [1.85, 1.3, 0.52],
+      [1.85, 1.42, 1.0],
       [1.8, 1.62, 1.98],
       [1.05, 1.0, 2.05],
       [1.2, 0.55, 1.95],
@@ -155,15 +156,15 @@ export const THEMES = {
     horizonGlow: [0.0085, 0.0042, 0.0098],
     band: [0.0085, 0.0055, 0.0155],
     ui: '#e2d0f6',
-    // fireworks: champagne gold and warm white stay, joined by lilac, orchid and periwinkle
+    // fireworks: rose champagne and warm white, joined by lilac, orchid and periwinkle
     fireworks: [
-      [2.3, 1.62, 0.8],
+      [2.3, 1.72, 1.5],
       [2.25, 1.98, 1.85],
       [1.85, 1.85, 2.35],
       [1.7, 0.95, 2.45],
       [2.35, 1.1, 1.8],
       [1.25, 1.3, 2.45],
-      [2.4, 1.3, 0.86],
+      [2.4, 1.45, 1.25],
     ],
   },
 };

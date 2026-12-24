@@ -1,6 +1,6 @@
 // GLSL for the particle horse and goat (animals.js). GLSL1 style, like shaders.js.
 
-export const NB = 24; // bones per animal
+export const NB = 28; // bones per animal
 
 const KERNEL = /* glsl */ `
 float lightKernel(vec2 q, float px) {
@@ -25,10 +25,9 @@ export const ANIMAL_VS = /* glsl */ `
 uniform float u_time;
 uniform float u_pixelScale;
 uniform float u_sizeBoost;
-uniform vec3 u_pal[6];
+uniform vec3 u_col[4];  // body, rim, hair (mane / tail / beard), accent (horns, hooves)
 uniform vec4 u_bone[NB];
 uniform vec4 u_state;  // x visibility, y hair flutter, z dissolve progress (0 = whole), w world units per rig unit
-uniform vec4 u_tone;   // x body slot, y horn slot, z body desaturation, w hair lift
 uniform vec4 u_dis;    // dissolve: x rear of the body, y length (rig units), z time since start, -
 
 attribute vec4 aSkin;  // bone a, bone b, weight of b, role (0 body, 1 rim, 2 hair, 3 horn, 4 eye, 5 hoof)
@@ -100,14 +99,12 @@ void main() {
   gl_PointSize = min(px, 14.0);
   vPx = gl_PointSize;
 
-  vec3 body = u_pal[int(u_tone.x + 0.5)];
-  float l = dot(body, vec3(0.3333));
-  body = mix(body, vec3(l), u_tone.z);
-  vec3 col = body;
-  if (role > 0.5 && role < 1.5) col = mix(body, vec3(l * 1.15), 0.25);
-  else if (role > 1.5 && role < 2.5) col = mix(body, vec3(l * 1.2 + 0.25), u_tone.w);
-  else if (role > 2.5 && role < 3.5) col = u_pal[int(u_tone.y + 0.5)];
+  vec3 col = u_col[0];
+  if (role > 0.5 && role < 1.5) col = u_col[1];
+  else if (role > 1.5 && role < 2.5) col = u_col[2];
+  else if (role > 2.5 && role < 3.5) col = u_col[3];
   else if (role > 3.5 && role < 4.5) col = vec3(2.6, 2.45, 2.2);
+  else if (role > 4.5) col = mix(u_col[1], u_col[3], 0.6);
   vColor = col * gain * fade * u_state.x;
 }
 `;
@@ -133,11 +130,11 @@ export const DUST_VS = /* glsl */ `
 uniform float u_time;
 uniform float u_pixelScale;
 uniform float u_sizeBoost;
-uniform vec3 u_pal[6];
+uniform vec3 u_dcol[4]; // horse dust, goat dust, horse spark, goat spark
 
 attribute vec4 aB;  // velocity xyz, birth time
 attribute float aL; // life
-attribute vec4 aC;  // colour (0 gold dust, 1 silver dust, 2 gold spark, 3 white spark), size (world), seed, gain
+attribute vec4 aC;  // colour (0 horse dust, 1 goat dust, 2 horse spark, 3 goat spark), size (world), seed, gain
 
 varying vec3 vColor;
 varying float vPx;
@@ -172,9 +169,7 @@ void main() {
   vPx = gl_PointSize;
 
   float c = aC.x;
-  vec3 gold = u_pal[0];
-  vec3 silver = mix(u_pal[4], vec3(dot(u_pal[4], vec3(0.3333))), 0.35);
-  vec3 col = c < 0.5 ? mix(gold, vec3(dot(gold, vec3(0.3333))), 0.2) : c < 1.5 ? silver : c < 2.5 ? mix(gold, vec3(2.5, 2.2, 1.7), 0.35) : vec3(2.5, 2.4, 2.2);
+  vec3 col = u_dcol[int(clamp(aC.x, 0.0, 3.0) + 0.5)];
   float tw = 0.55 + 0.45 * sin(u_time * (6.0 + seed * 9.0) + seed * 50.0);
   float glint = step(0.93, hash11(seed * 77.0 + floor(u_time * 9.0 + seed * 7.0)));
   float b = smoothstep(0.0, 0.06, age) * pow(1.0 - x, 1.5) * (tw + glint * 1.2);

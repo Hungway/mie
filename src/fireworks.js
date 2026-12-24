@@ -10,7 +10,7 @@
 //   fw.launch({ to: new THREE.Vector3(4, 11, -8), type: 'willow' });
 //   fw.playShow();
 import * as THREE from 'three';
-import { FW_VS, FW_FS } from './fireworks-shaders.js';
+import { FW_VS, FW_FS, CD_VS } from './fireworks-shaders.js';
 
 const STRIDE = 24;
 const M_STREAK = 0;
@@ -29,11 +29,15 @@ const TEXT_FALL = 2.0;
 const LOOKAHEAD = 0.12;
 const TREE = new THREE.Vector3(0, 4.8, 0); // orbit target of the main page
 const TREE_TOP = new THREE.Vector3(0, 10, 0);
+const CROWN_MID = new THREE.Vector3(0, 7.9, 0); // upper middle of the crown: centre of the landscape countdown
 const BURST_R = 4.6; // typical burst radius at scale 1, for keeping shells in frame
 // Same face as the page title (思源宋体 600), so the sky text matches the heading.
 const FONT_FAMILY = 'Noto Serif SC';
 const FONT_WEIGHT = 600;
 const FONT_STACK = `"${FONT_FAMILY}", "Songti SC", "STSong", "SimSun", serif`;
+const TEXT_FONT = { family: FONT_FAMILY, weight: FONT_WEIGHT, stack: FONT_STACK };
+// The countdown is brush-written: 芝麻行 (the lanterns' font; its page subset carries 三二一).
+const COUNTDOWN_FONT = { family: 'Zhi Mang Xing', weight: 400, stack: '"Zhi Mang Xing", "Kaiti SC", "STKaiti", "KaiTi", serif' };
 
 export const FIREWORK_TYPES = ['peony', 'chrysanthemum', 'willow', 'ring', 'crossette', 'strobe', 'brocade', 'palm', 'crackle'];
 
@@ -102,8 +106,22 @@ const SHOW = [
 const SHOW_TEXT_AT = 12.9;
 const SHOW_TEXT_FLIGHT = 1.3;
 const SHOW_TEXT = '新春快乐';
+// Countdown: 三 二 一 in glyph sparks (the text firework's font), 1 s each; the strokes merge
+// from one numeral into the next. The shader's FLY / MORPH / BURST match these timings.
+const COUNTDOWN_DIGITS = ['三', '二', '一'];
+const COUNTDOWN_BURST = 3.0; // the 1 bursts here: start the show now
+const COUNTDOWN_TAIL = 2.0; // the burst sparks fade out over this
+// Lights down for the countdown: the tree dims to TREE_DIM over DIM_IN, and comes back over DIM_OUT
+// from the burst of 一.
+const TREE_DIM = 0.22; // shader factor; reads as about 40% on screen (bloom and display gamma lift it)
+const DIM_IN = 0.7;
+const DIM_OUT = 0.8;
 
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+const smooth = (a, b, x) => {
+  const t = clamp((x - a) / (b - a), 0, 1);
+  return t * t * (3 - 2 * t);
+};
 
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -225,6 +243,10 @@ export class Fireworks {
     this._tmpB = new THREE.Vector3();
     this._fonts = new Map();
     this.fontReady = this.preloadFont(SHOW_TEXT);
+    this._cd = null; // countdown cloud, built once the font is in
+    this._cdStart = null;
+    // build the countdown once its brush font is in, so the first count never uses a stand-in
+    this._ensureFont(COUNTDOWN_DIGITS.join(''), COUNTDOWN_FONT).then(() => setTimeout(() => this._countdownCloud(COUNTDOWN_DIGITS, this._cdCount()).catch(() => {}), 200));
   }
 
   // ------------------------------------------------------------------ public API
@@ -266,6 +288,8 @@ export class Fireworks {
       }
     }
     if (pixelScale) this.uniforms.u_pixelScale.value = pixelScale;
+    if (this._cdStart !== null) this._cdFrame();
+    if (this._dimmer) this._dimmer.value = this.treeDim;
     if (this._pending.length) {
       const list = this._pending;
       this._pending = [];
@@ -444,6 +468,56 @@ export class Fireworks {
     return tBurst - this.now + TEXT_FLY + TEXT_HOLD + 0.45 + TEXT_FALL;
   }
 
+  // 三·二·一 in glyph sparks: a small burst forms 三, the sparks flow along the strokes into 二,
+  // then merge into 一, and at COUNTDOWN_BURST the 一 bursts like a shell (start the show then).
+  // The numerals keep their place on screen (upper middle, sized to the view) while the camera
+  // moves.
+  // opts: { density (default: the layer's), distance (world distance of the digit plane), colors }.
+  // Resolves to the seconds until the burst (0 if the glyphs could not be made).
+  async countdown(opts = {}) {
+    const cd = await this._countdownCloud(COUNTDOWN_DIGITS, this._cdCount(opts.density));
+    if (!cd) return 0;
+    const colA = opts.colors?.[0] ? this._toColor(opts.colors[0]) : TEXT_GOLD;
+    const colB = opts.colors?.[1] ? this._toColor(opts.colors[1]) : TEXT_WHITE;
+    cd.uniforms.u_colA.value.set(...colA);
+    cd.uniforms.u_colB.value.set(...colB);
+    this._cdDist = opts.distance || 0;
+    this._cdStart = this.now;
+    this._cdBurst = false;
+    this._cdFrame();
+    return COUNTDOWN_BURST;
+  }
+
+  stopCountdown() {
+    this._cdStart = null;
+    if (this._cd) {
+      this._cd.uniforms.u_cd.value = -1;
+    }
+  }
+
+  // Brightness factor for the tree during the countdown (1 = normal): down to TREE_DIM while the
+  // numerals are up, back to 1 within DIM_OUT of the burst. bindDimmer() hands over a uniform
+  // ({ value }) that update() keeps at this value.
+  get treeDim() {
+    const t = this.countdownTime;
+    if (t < 0) return 1;
+    return 1 - (1 - TREE_DIM) * smooth(0, DIM_IN, t) * (1 - smooth(COUNTDOWN_BURST, COUNTDOWN_BURST + DIM_OUT, t));
+  }
+
+  bindDimmer(uniform) {
+    this._dimmer = uniform || null;
+  }
+
+  get countdownPlaying() {
+    return this._cdStart !== null;
+  }
+
+  // Seconds since the countdown started on the layer's clock (-1: none). Follow this rather than
+  // a wall-clock timer: the scene clock is what the digits are drawn on.
+  get countdownTime() {
+    return this._cdStart === null ? -1 : this.now - this._cdStart;
+  }
+
   // ~20 s choreographed show ending with a text firework (default 新春快乐).
   // opts: { text, textOptions } (textOptions as for text(), e.g. center / height / colors).
   // Returns the duration in seconds.
@@ -608,7 +682,7 @@ export class Fireworks {
     if (!cam) return out.set(0, 11, -6);
     cam.updateMatrixWorld();
     const top = this._tmpB.copy(TREE_TOP).project(cam).y;
-    const v = top < 0.62 ? Math.min(top + 0.18, 0.76) : 0.66;
+    const v = top < 0.62 ? Math.min(top + 0.18, 0.76) : 0.55;
     const o = this._tmpA.setFromMatrixPosition(cam.matrixWorld);
     const dir = this._tmpB.set(0, v, 0.5).unproject(cam).sub(o).normalize();
     return out.copy(o).addScaledVector(dir, o.distanceTo(TREE));
@@ -899,25 +973,29 @@ export class Fireworks {
     return this._vEnd.set(S.vx * e, S.vy * e - (GRAVITY * gs * (1 - e)) / k, S.vz * e);
   }
 
+  // Burst flash: a brief, soft glint plus a faint glow of the lit smoke. Both sprites are capped
+  // in screen size (aX.x, CSS px), so a near burst or a zoomed-in camera never turns the flash
+  // into a large white blob.
   _flash(c, col, strength = 1) {
     const S = this._spec(c.t0);
     S.mode = M_FLASH;
     S.px = c.x;
     S.py = c.y;
     S.pz = c.z;
-    const m = 0.42 * strength * c.gain;
-    S.r = (col[0] * 0.45 + HOT_WHITE[0] * 0.55) * m;
-    S.g = (col[1] * 0.45 + HOT_WHITE[1] * 0.55) * m;
-    S.b = (col[2] * 0.45 + HOT_WHITE[2] * 0.55) * m;
-    S.life = 0.2;
-    S.size = 2.8 * c.scale;
+    const m = 0.3 * strength * c.gain;
+    S.r = (col[0] * 0.55 + HOT_WHITE[0] * 0.45) * m;
+    S.g = (col[1] * 0.55 + HOT_WHITE[1] * 0.45) * m;
+    S.b = (col[2] * 0.55 + HOT_WHITE[2] * 0.45) * m;
+    S.life = 0.16;
+    S.size = 2.2 * c.scale;
+    S.x0 = 26;
     this._emit(S);
-    // faint, wider glow of the lit smoke
-    S.r *= 0.09;
-    S.g *= 0.09;
-    S.b *= 0.09;
-    S.life = 0.6;
-    S.size = 8 * c.scale;
+    S.r *= 0.12;
+    S.g *= 0.12;
+    S.b *= 0.12;
+    S.life = 0.5;
+    S.size = 6 * c.scale;
+    S.x0 = 56;
     this._emit(S);
   }
 
@@ -1413,34 +1491,222 @@ export class Fireworks {
     }
   }
 
+  // ------------------------------------------------------------------ countdown
+
+  _cdCount(density = this.density) {
+    return Math.round(clamp(2300 * density, 900, 2600));
+  }
+
+  // The sparks of all three numerals, index-matched so that spark i of 三 flies to spark i of 二
+  // and then of 一. Each is sampled like the text firework, resampled to exactly n points and
+  // ordered top to bottom in thin bands, left to right within a band: a slice of one stroke maps
+  // onto a slice of the next, so the sparks slide along the horizontal strokes and the strokes
+  // merge (三's middle stroke splits into the two of 二, those close into the one of 一).
+  async _countdownCloud(digits, n) {
+    const key = digits.join('') + ':' + n;
+    // a cloud drawn while the brush font was still missing is redrawn once the font has come
+    if (this._cd?.key === key && (this._cd.fontOk || !document.fonts?.check(`${COUNTDOWN_FONT.weight} 100px "${COUNTDOWN_FONT.family}"`, digits.join('')))) return this._cd;
+    if (typeof document === 'undefined') return null;
+    let fontOk = await this._ensureFont(digits.join(''), COUNTDOWN_FONT);
+    if (!fontOk) {
+      // one more, longer wait (slow network) before settling for the system brush font
+      this._fonts.delete(COUNTDOWN_FONT.family + '|' + digits.join(''));
+      fontOk = await this._ensureFont(digits.join(''), COUNTDOWN_FONT, 6000);
+      if (!fontOk) console.warn('[glt] countdown font not loaded, using a system font');
+    }
+    const sets = [];
+    let H = 0;
+    let step = 0;
+    let maxStep = 0;
+    for (const d of digits) {
+      const g = await this._glyphPoints(d, n, COUNTDOWN_FONT);
+      if (!g) return null;
+      if (!H) {
+        H = g.hPx;
+        step = g.step;
+      }
+      sets.push(g);
+      maxStep = Math.max(maxStep, g.step);
+    }
+    // Same spark count in every numeral, so 一 packs them far tighter than 三. Dim the denser ones
+    // only a little (ink area ~ step^2): 一 should read full and a touch brighter, not empty.
+    const dens = sets.map((g) => Math.pow(g.step / maxStep, 0.45));
+    const r = this._rand;
+    const band = Math.max(8, Math.round(Math.sqrt(n) * 0.8));
+    const local = sets.map((g) => {
+      const pts = [];
+      for (let i = 0; i < g.pts.length; i += 2) pts.push([(g.pts[i] - g.cx) / H, -(g.pts[i + 1] - g.cy) / H, g.edge(g.pts[i], g.pts[i + 1])]);
+      // exactly n points: drop at random, or repeat with a little jitter
+      for (let i = pts.length - 1; i > 0; i--) {
+        const j = Math.floor(r() * (i + 1));
+        [pts[i], pts[j]] = [pts[j], pts[i]];
+      }
+      pts.length = Math.min(pts.length, n);
+      const m = pts.length;
+      const jit = (g.step / H) * 0.35;
+      while (pts.length < n) {
+        const q = pts[Math.floor(r() * m)];
+        pts.push([q[0] + (r() - 0.5) * jit, q[1] + (r() - 0.5) * jit, q[2]]);
+      }
+      pts.sort((a, b) => b[1] - a[1]);
+      const out = [];
+      for (let i = 0; i < n; i += band) out.push(...pts.slice(i, i + band).sort((a, b) => a[0] - b[0]));
+      return out;
+    });
+    const P3 = new Float32Array(n * 3);
+    const B = new Float32Array(n * 4);
+    const D = new Float32Array(n * 4);
+    const E = new Float32Array(n * 4);
+    const G = new Float32Array(n * 3);
+    const depth = 0.06;
+    for (let i = 0; i < n; i++) {
+      const [a, b, c] = local;
+      P3.set([a[i][0], a[i][1], (r() - 0.5) * depth], i * 3);
+      B.set([b[i][0], b[i][1], (r() - 0.5) * depth, r()], i * 4);
+      G.set([a[i][2], b[i][2], c[i][2]], i * 3);
+      // colour mix like the text firework: whiter towards the top
+      D.set([c[i][0], c[i][1], (r() - 0.5) * depth, 0.38 + 0.4 * r() + 0.1 * c[i][1]], i * 4);
+      // burst: out from the centre of 一, sideways along the stroke and up, like a peony
+      const z = r() * 2 - 1;
+      const ang = r() * Math.PI * 2;
+      const rr = Math.sqrt(1 - z * z);
+      let dx = Math.cos(ang) * rr + c[i][0] * 1.2;
+      let dy = Math.sin(ang) * rr + c[i][1] * 0.6 + 0.15;
+      let dz = z * 0.8;
+      const len = Math.hypot(dx, dy, dz) || 1;
+      E.set([dx / len, dy / len, dz / len, 1.6 + 0.9 * r()], i * 4);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(P3, 3));
+    geo.setAttribute('aB', new THREE.BufferAttribute(B, 4));
+    geo.setAttribute('aD', new THREE.BufferAttribute(D, 4));
+    geo.setAttribute('aE', new THREE.BufferAttribute(E, 4));
+    geo.setAttribute('aG', new THREE.BufferAttribute(G, 3));
+    const U = this.uniforms;
+    const uniforms = {
+      u_time: U.u_time,
+      u_pixelScale: U.u_pixelScale,
+      u_res: U.u_res,
+      u_gain: U.u_gain,
+      u_px: U.u_px,
+      u_cd: { value: -1 },
+      u_centre: { value: new THREE.Vector3() },
+      u_right: { value: new THREE.Vector3(1, 0, 0) },
+      u_up: { value: new THREE.Vector3(0, 1, 0) },
+      u_back: { value: new THREE.Vector3(0, 0, 1) },
+      u_scale: { value: 3 },
+      u_size: { value: 0.05 },
+      u_gl: { value: 1 },
+      u_colA: { value: new THREE.Vector3(...TEXT_GOLD) },
+      u_colB: { value: new THREE.Vector3(...TEXT_WHITE) },
+      u_dens: { value: new THREE.Vector3(...dens) },
+    };
+    const material = new THREE.ShaderMaterial({
+      uniforms,
+      vertexShader: CD_VS,
+      fragmentShader: FW_FS,
+      blending: THREE.AdditiveBlending,
+      transparent: true,
+      depthWrite: false,
+      // the numerals stand in front of the (dimmed) tree in landscape: no lantern may cut them
+      depthTest: false,
+    });
+    const points = new THREE.Points(geo, material);
+    points.frustumCulled = false;
+    points.renderOrder = 10;
+    // always drawn (u_cd < 0 hides every spark in the vertex shader), so the program is compiled
+    // up front and the first count does not stall on it
+    points.visible = true;
+    if (this._cd) {
+      this.object.remove(this._cd.points);
+      this._cd.points.geometry.dispose();
+      this._cd.points.material.dispose();
+    }
+    this.object.add(points);
+    this._cd = { key, points, uniforms, step: step / H, fontOk };
+    return this._cd;
+  }
+
+  // Place the numerals' frame for this frame's camera, and fire the burst of 一.
+  _cdFrame() {
+    const cd = this._cd;
+    const cam = this._camera;
+    if (!cd || !cam) return;
+    const t = this.now - this._cdStart;
+    if (t > COUNTDOWN_BURST + COUNTDOWN_TAIL) {
+      this.stopCountdown();
+      return;
+    }
+    const U = cd.uniforms;
+    cam.updateMatrixWorld();
+    const camPos = this._tmpA.setFromMatrixPosition(cam.matrixWorld);
+    cam.matrixWorld.extractBasis(U.u_right.value, U.u_up.value, U.u_back.value);
+    const portrait = cam.aspect < 0.8;
+    const D = this._cdDist || camPos.distanceTo(TREE);
+    const tan = Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2);
+    // hFrac: half the height of 三 in NDC (its full height as a fraction of the view height);
+    // v: its centre. Portrait has sky to spare above the tree.
+    let hFrac = 0.22;
+    let v = 0.84 - hFrac;
+    if (!portrait) {
+      // Landscape: the crown fills most of the height, so the numerals stand large in front of
+      // its upper half (the tree is dimmed meanwhile, see treeDim). The crown point is projected
+      // for the settled show camera (zoom 1, distance D, same direction), so the layout does not
+      // slide while the camera eases back.
+      const dir = this._tmpB.copy(camPos).sub(TREE).normalize();
+      const rel = dir.multiplyScalar(-D).add(CROWN_MID).sub(TREE); // crown point - settled camera
+      const mid = rel.dot(U.u_up.value) / Math.max(1e-3, -rel.dot(U.u_back.value)) / tan;
+      hFrac = 0.3;
+      v = clamp(mid, -0.2, 0.93 - hFrac);
+    }
+    const scale = hFrac * 2 * D * tan;
+    U.u_centre.value.copy(camPos).addScaledVector(U.u_back.value, -D).addScaledVector(U.u_up.value, v * D * tan);
+    U.u_scale.value = scale;
+    U.u_size.value = clamp(cd.step * scale * 0.75, 0.028, 0.07) * Math.max(1, D / 20);
+    U.u_gl.value = (GRAVITY * 0.45) / scale;
+    U.u_cd.value = Math.max(0, t);
+    if (!this._cdBurst && t >= COUNTDOWN_BURST - LOOKAHEAD) {
+      this._cdBurst = true;
+      const delay = COUNTDOWN_BURST - t;
+      const pos = U.u_centre.value.clone();
+      const c = this._ctx(pos, this.now + delay, Math.max(0.6, scale / 3.2), [GOLD, HOT_WHITE], 0.6, false, null, 0.6);
+      this._textAccent(c, scale * 0.85);
+      this._flash(c, GOLD, 1.2);
+      this._flush();
+      this._fire('burst', { position: pos, type: 'countdown', scale: 1, delay, distance: D, ambient: false });
+    }
+  }
+
   // ------------------------------------------------------------------ glyphs
 
-  _ensureFont(str) {
+  _ensureFont(str, font = TEXT_FONT, wait = 3500) {
     if (typeof document === 'undefined' || !document.fonts) return Promise.resolve(false);
-    if (!this._fonts.has(str)) {
+    const key = font.family + '|' + str;
+    if (!this._fonts.has(key)) {
+      const spec = `${font.weight} 100px "${font.family}"`;
       const load = async () => {
-        let faces = await document.fonts.load(`${FONT_WEIGHT} 100px "${FONT_FAMILY}"`, str).catch(() => []);
+        let faces = await document.fonts.load(spec, str).catch(() => []);
         if (!faces.length) {
           // the @font-face stylesheet may still be arriving
           await document.fonts.ready;
-          faces = await document.fonts.load(`${FONT_WEIGHT} 100px "${FONT_FAMILY}"`, str).catch(() => []);
+          faces = await document.fonts.load(spec, str).catch(() => []);
         }
         return faces.length > 0;
       };
-      const timeout = new Promise((res) => setTimeout(() => res(false), 3500));
-      this._fonts.set(str, Promise.race([load(), timeout]));
+      const timeout = new Promise((res) => setTimeout(() => res(false), wait));
+      this._fonts.set(key, Promise.race([load(), timeout]));
     }
-    return this._fonts.get(str);
+    return this._fonts.get(key);
   }
 
-  async _glyphPoints(str, want) {
-    await this._ensureFont(str);
+  async _glyphPoints(str, want, face = TEXT_FONT) {
+    await this._ensureFont(str, face);
     const lines = str.split('\n').filter((l) => l.length);
     if (!lines.length) return null;
     const px = 150;
     const cv = this._glyphCanvas || (this._glyphCanvas = document.createElement('canvas'));
     let ctx = cv.getContext('2d', { willReadFrequently: true });
-    const font = `${FONT_WEIGHT} ${px}px ${FONT_STACK}`;
+    const font = `${face.weight} ${px}px ${face.stack}`;
     ctx.font = font;
     let maxW = 1;
     for (const l of lines) maxW = Math.max(maxW, ctx.measureText(l).width);
@@ -1498,8 +1764,25 @@ export class Fireworks {
       step *= Math.sqrt(got / want);
       pts = sample(step);
     }
+    // closeness to the ink's outline, 0 (deep inside a stroke) .. 1 (on the edge): lets a glyph
+    // be drawn with a brighter rim, so brush strokes keep their entries, tapers and hooks
+    const ink = (x, y) => x >= 0 && y >= 0 && x < W && y < H && data[(y * W + x) * 4 + 3] > 127;
+    const edge = (px, py) => {
+      const x = Math.floor(px);
+      const y = Math.floor(py);
+      const R = Math.max(2, step * 1.6);
+      for (const f of [0.5, 1]) {
+        const r = Math.round(R * f);
+        for (let k = 0; k < 8; k++) {
+          const a = (k * Math.PI) / 4;
+          if (!ink(x + Math.round(Math.cos(a) * r), y + Math.round(Math.sin(a) * r))) return f === 0.5 ? 1 : 0.55;
+        }
+      }
+      return 0;
+    };
     return {
       pts,
+      edge,
       step,
       cx: (x0 + x1 + 1) / 2,
       cy: (y0 + y1 + 1) / 2,

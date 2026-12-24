@@ -10,11 +10,9 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>火树银花 · 星河灯树</title>
   <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
-  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/zhi-mang-xing/index.css" />
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/lxgw-wenkai-webfont@1.7.0/lxgwwenkai-regular.css" />
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/noto-serif-sc/400.css" />
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/noto-serif-sc/600.css" />
+  <link rel="preload" href="./fonts/notoserif600-core.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="./fonts/wenkai-core.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="./fonts/fonts.css" />
   <link rel="stylesheet" href="./style.css" />
   <link rel="stylesheet" href="./music.css" />
   <script type="importmap">
@@ -51,6 +49,10 @@
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>
     </button>
   </div>
+  <!-- immersive mode: the three buttons fold into this one quiet mark -->
+  <button id="btn-unfold" class="unfold" type="button" aria-label="显示按钮" title="显示按钮">
+    <svg width="20" height="16" viewBox="0 0 20 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><rect x="1.4" y="1.4" width="17.2" height="13.2" rx="3.4"/><path d="M8 1.6v12.8"/></svg>
+  </button>
 
   <div id="panel" class="panel hidden" role="dialog" aria-label="设置">
     <div class="panel-row">
@@ -69,6 +71,7 @@
       <button id="btn-scatter" class="chip" type="button">星河散开</button>
       <button id="btn-replay" class="chip" type="button">重播开场</button>
       <button id="btn-full" class="chip" type="button">全屏</button>
+      <button id="btn-turn" class="chip only-phone" type="button" aria-pressed="false">横屏</button>
     </div>
     <div class="panel-sep" aria-hidden="true"></div>
     <div class="field">
@@ -96,14 +99,15 @@
       <input id="in-to" type="text" maxlength="20" autocomplete="off" spellcheck="false" placeholder="称呼" />
       <textarea id="in-letter" rows="4" spellcheck="false" placeholder="一行一句"></textarea>
       <div class="panel-row">
-        <button id="btn-retype" class="chip" type="button">重新书写</button>
-        <button id="btn-reset-text" class="chip" type="button">恢复默认</button>
+        <button id="btn-retype" class="chip" type="button">确定</button>
+        <button id="btn-reset-text" class="chip" type="button">恢复</button>
       </div>
     </div>
     <p class="credit">灵感来自 zwxll/galaxy-christmas-tree</p>
   </div>
 
   <div id="countdown" class="countdown" aria-live="assertive"></div>
+  <div id="sound-hint" class="sound-hint" aria-hidden="true">点击屏幕开启声音</div>
   <div id="hint" class="hint">拖动旋转 · 滚轮缩放 · 轻点夜空放烟花</div>
   <div class="brand">火树银花 · 星河灯树</div>
 </body>

@@ -114,9 +114,10 @@ const GESTURES = ['pointerdown', 'touchend', 'click', 'keydown'];
 const GESTURE_OPTS = { capture: true, passive: true };
 const unlock = () => sound.unlock();
 let musicStarted = false;
+// While the sound waits for a first touch, 点击屏幕开启声音 stands in the hint's place (style.css).
 function musicPending(on) {
   body.classList.toggle('music-pending', on);
-  $('hint').textContent = (on ? '轻触开启音乐 · ' : '') + HINT;
+  $('hint').textContent = HINT;
 }
 function startMusicOnce() {
   if (musicStarted) return;
@@ -169,7 +170,13 @@ exp.on('introstart', () => {
   body.classList.remove('revealed', 'hint-off');
   resetLetter();
 });
-exp.on('tap', () => body.classList.add('hint-off'));
+// a tap puts the gesture hint away, but not a tap made while the sound was still waiting
+// (that one turns the sound on, and the gesture hint only shows after it)
+let pressWhilePending = false;
+window.addEventListener('pointerdown', () => (pressWhilePending = body.classList.contains('music-pending')), { capture: true, passive: true });
+exp.on('tap', () => {
+  if (!pressWhilePending) body.classList.add('hint-off');
+});
 
 // ---------- fireworks: sound for every rocket and burst, and the 三·二·一 show ----------
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -205,6 +212,7 @@ function wireFireworkSound(fw) {
 }
 exp.on('fireworksready', (fw) => {
   wireFireworkSound(fw);
+  fw.bindDimmer(exp.u.u_treeDim); // lights down for the countdown
   if (exp._introDone) fw.setAmbient(true);
   if (params.has('show')) setTimeout(fireworkShow, 300);
 });
@@ -215,21 +223,31 @@ async function fireworkShow() {
   if (!fw || showing) return;
   showing = true;
   openOnly(null);
+  exp.orbit.resetLook(); // a raised gaze comes straight back to the default view
   // the music makes room for the show from the first count
   sound.duckForShow(true);
   const btn = $('btn-fireworks');
   btn.classList.add('busy');
-  // Page text steps aside while the sky has the stage.
-  body.classList.add('fw-show', 'counting');
+  // Page text steps aside while the sky has the stage; the camera eases back to the standard view.
+  exp.stageCamera?.(true);
+  body.classList.add('fw-show');
+  // 三·二·一 in glyph sparks whose strokes merge from one numeral into the next (fireworks.js); the
+  // DOM countdown is only the fallback.
+  const lead = fw.countdown ? await fw.countdown({ distance: exp.orbit?.baseDistance }).catch(() => 0) : 0;
   const box = $('countdown');
+  if (!lead) body.classList.add('counting');
   const ticks = ['三', '二', '一'];
   for (let i = 0; i < ticks.length; i++) {
-    const el = document.createElement('span');
-    el.textContent = ticks[i];
-    el.dataset.text = ticks[i];
-    box.replaceChildren(el);
+    if (!lead) {
+      const el = document.createElement('span');
+      el.textContent = ticks[i];
+      el.dataset.text = ticks[i];
+      box.replaceChildren(el);
+    }
     sound.play('ui-chime', { gain: 0.8, rate: [1, 1.12, 1.26][i] });
-    await sleep(1000);
+    if (!lead) await sleep(1000);
+    // the sparks are drawn on the scene clock: wait for it (it slows down with the frame rate)
+    else for (let guard = 0; fw.countdownTime >= 0 && fw.countdownTime < (i + 1) * (lead / 3) && guard < 200; guard++) await sleep(20);
   }
   box.replaceChildren();
   body.classList.remove('counting');
@@ -247,6 +265,7 @@ async function fireworkShow() {
     if (!document.hidden) waited += 0.25;
   }
   body.classList.remove('fw-show');
+  exp.stageCamera?.(false);
   btn.classList.remove('busy');
   sound.duckForShow(false);
   showing = false;
@@ -323,7 +342,7 @@ for (const id of THEME_ORDER) {
   b.type = 'button';
   b.className = 'swatch';
   b.dataset.theme = id;
-  b.style.background = t.swatch;
+  b.style.setProperty('--sw', t.swatch);
   b.title = t.name;
   b.setAttribute('aria-label', t.name);
   b.addEventListener('click', () => {
@@ -416,10 +435,125 @@ $('btn-replay').addEventListener('click', () => {
   exp.replayIntro();
   if (sound.running) sound.startMusic(performance.now(), { fromStart: true });
 });
+// ---------- 全屏 and 横屏 ----------
+// 全屏: real fullscreen where the browser has it, and in any case the corner buttons fold into
+// one small mark (#btn-unfold); iPhone Safari has no page fullscreen, so there it is only that.
+const root = document.documentElement;
+const fsElement = () => document.fullscreenElement || document.webkitFullscreenElement || null;
+const fsEnabled = () => !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
+function enterFullscreen() {
+  if (!fsEnabled() || fsElement()) return Promise.resolve(!!fsElement());
+  const req = root.requestFullscreen || root.webkitRequestFullscreen;
+  try {
+    return Promise.resolve(req.call(root, { navigationUI: 'hide' })).then(() => true, () => false);
+  } catch {
+    return Promise.resolve(false);
+  }
+}
+function exitFullscreen() {
+  if (!fsElement()) return;
+  try {
+    Promise.resolve((document.exitFullscreen || document.webkitExitFullscreen).call(document)).catch(() => {});
+  } catch {
+    /* already out */
+  }
+}
+function setImmersive(on) {
+  body.classList.toggle('immersive', on);
+  if (on) openOnly(null);
+}
 $('btn-full').addEventListener('click', () => {
-  if (document.fullscreenElement) document.exitFullscreen?.();
-  else document.documentElement.requestFullscreen?.();
+  setImmersive(true);
+  enterFullscreen();
 });
+$('btn-unfold').addEventListener('click', () => {
+  setImmersive(false);
+  exitFullscreen();
+});
+// leaving fullscreen by Esc or a system gesture brings the buttons back
+const onFsChange = () => {
+  if (!fsElement() && !turn.locked) setImmersive(false);
+  if (!fsElement() && turn.locked) endTurn();
+};
+document.addEventListener('fullscreenchange', onFsChange);
+document.addEventListener('webkitfullscreenchange', onFsChange);
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && body.classList.contains('immersive') && !fsElement()) setImmersive(false);
+});
+
+// 横屏 (phones only): lock the screen sideways where the browser can (Android, in fullscreen);
+// iPhone cannot, so the page itself is turned a quarter (body.fake-landscape, see style.css),
+// drawn at the landscape size, with drags and taps mapped into the turned frame (experience.js).
+// Turning the phone for real ends the turned page. Head units are landscape already: no button.
+const btnTurn = $('btn-turn');
+const isPhone = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 600;
+const turn = { locked: false, faked: false };
+// Phones on their side, turned or for real (short and wide): a compact layout in style.css
+// (body.short-land), and the scene moves the tree right to make room (experience.js).
+const markShortLand = () => {
+  const { w, h } = exp.viewSize();
+  body.classList.toggle('short-land', w > h && h < 500);
+};
+markShortLand();
+window.addEventListener('resize', markShortLand);
+function sizeTurned() {
+  root.style.setProperty('--tw', `${window.innerWidth}px`);
+  root.style.setProperty('--th', `${window.innerHeight}px`);
+}
+function markTurn() {
+  const on = turn.locked || turn.faked;
+  btnTurn.textContent = on ? '竖屏' : '横屏';
+  btnTurn.setAttribute('aria-pressed', String(on));
+}
+function setFaked(on) {
+  if (turn.faked === on) return;
+  turn.faked = on;
+  if (on) sizeTurned();
+  body.classList.toggle('fake-landscape', on);
+  markTurn();
+  // the canvas, camera and text layout follow the new frame
+  window.dispatchEvent(new Event('resize'));
+}
+async function startTurn() {
+  openOnly(null);
+  const lock = screen.orientation?.lock;
+  if (lock) {
+    const wasFull = !!fsElement();
+    await enterFullscreen();
+    try {
+      await screen.orientation.lock('landscape');
+      turn.locked = true;
+      markTurn();
+      return;
+    } catch {
+      if (!wasFull) exitFullscreen();
+    }
+  }
+  setFaked(true);
+}
+function endTurn() {
+  if (turn.locked) {
+    turn.locked = false;
+    try {
+      screen.orientation.unlock?.();
+    } catch {
+      /* nothing to undo */
+    }
+    if (!body.classList.contains('immersive')) exitFullscreen();
+  }
+  setFaked(false);
+  markTurn();
+}
+if (!isPhone) btnTurn.remove();
+else {
+  btnTurn.addEventListener('click', () => (turn.locked || turn.faked ? endTurn() : startTurn()));
+  window.addEventListener('resize', () => {
+    if (!turn.faked) return;
+    // the phone itself went sideways: the real thing replaces the turned page
+    if (window.innerWidth > window.innerHeight) setFaked(false);
+    else sizeTurned();
+  });
+}
 
 // title and letter text, and which page texts show
 const inTitle = $('in-title');
@@ -456,7 +590,11 @@ const letterChanged = () => {
 };
 inTo.addEventListener('input', letterChanged);
 inLetter.addEventListener('input', letterChanged);
-$('btn-retype').addEventListener('click', () => typeLetter(false));
+// 确定: close the panel and write the letter out again, so the edit is seen being written
+$('btn-retype').addEventListener('click', () => {
+  openOnly(null);
+  typeLetter(false);
+});
 $('btn-reset-text').addEventListener('click', () => {
   card = { ...DEFAULT_CARD, lines: [...DEFAULT_CARD.lines] };
   store.set('glt.card', null);

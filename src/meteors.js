@@ -4,8 +4,10 @@
 // vertex shader builds each quad around the projected streak; the fragment shader draws a thin
 // bright head with a small halo (bright enough to reach the bloom) and a tapered train that
 // fades out behind it. A meteor is spawned in world space on a far sphere, inside the current
-// view, mostly in its upper part and clear of the page text and the crown. It then stays put in
-// the world: orbiting moves it like the stars, the lanterns hide it (depth), the crown dims it.
+// view, mostly in its upper part and clear of the page text and the crown. Its path is kept in
+// the sky frame relative to the camera (like the stars, see Experience._updateSky), so turning or
+// zooming the view never sweeps it across the tree or the camera; it is drawn only well above
+// the horizon and fades out wherever it would pass behind the crown.
 //
 // Timing runs on the page clock, so it pauses with the tab and freezes with ?still: nothing until
 // the scene is revealed, then about one every 6 s (never closer than 2.5 s), and now and then a
@@ -30,7 +32,7 @@ float crownVis(vec3 P) {
   vec3 o = (cameraPosition - vec3(0.0, ${CROWN.cy.toFixed(2)}, 0.0)) / rad;
   vec3 d = (P - cameraPosition) / rad;
   float t = clamp(-dot(o, d) / max(dot(d, d), 1e-6), 0.0, 1.0);
-  return mix(0.1, 1.0, smoothstep(0.78, 1.04, length(o + d * t)));
+  return smoothstep(0.85, 1.1, length(o + d * t));
 }
 `;
 
@@ -40,8 +42,9 @@ uniform float u_time;
 uniform float u_fade;
 uniform float u_dpr;
 uniform vec2 u_res;
+uniform float u_skyRot;
 uniform vec3 u_pal[6];
-uniform vec4 u_mA[SLOTS]; // start xyz, birth time
+uniform vec4 u_mA[SLOTS]; // start xyz (sky frame, from the camera), birth time
 uniform vec4 u_mB[SLOTS]; // velocity xyz, life
 uniform vec4 u_mC[SLOTS]; // train time, gain, head half width (css px), -
 
@@ -53,6 +56,13 @@ varying vec3 vHW;   // world head / train end, for the crown test
 varying vec3 vTW;
 varying vec3 vHead;
 varying vec3 vTail;
+varying float vSky;
+
+vec3 toWorld(vec3 q) {
+  float c = cos(u_skyRot);
+  float s = sin(u_skyRot);
+  return cameraPosition + vec3(c * q.x - s * q.z, q.y, s * q.x + c * q.z);
+}
 
 #define HIDE { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
 
@@ -67,8 +77,8 @@ void main() {
   if (age < 0.0 || age > life + tau) HIDE
   float th = min(age, life);
   float tt = clamp(age - tau, 0.0, life);
-  vec3 H = A.xyz + B.xyz * th;
-  vec3 T = A.xyz + B.xyz * tt;
+  vec3 H = toWorld(A.xyz + B.xyz * th);
+  vec3 T = toWorld(A.xyz + B.xyz * tt);
   mat4 mvp = projectionMatrix * modelViewMatrix;
   vec4 cH = mvp * vec4(H, 1.0);
   vec4 cT = mvp * vec4(T, 1.0);
@@ -82,7 +92,7 @@ void main() {
   if (len > 0.5) {
     dir = d / len;
   } else {
-    vec4 cN = mvp * vec4(H + B.xyz * 0.05, 1.0);
+    vec4 cN = mvp * vec4(toWorld(A.xyz + B.xyz * (th + 0.05)), 1.0);
     vec2 m = cN.xy / cN.w * hres - sH;
     dir = m / max(length(m), 1e-4);
   }
@@ -100,6 +110,9 @@ void main() {
   vL = vec4(life, w, rh, C.y * u_fade);
   vHW = H;
   vTW = T;
+  // only well above the horizon (the tree's trunk and the floor lie below it)
+  float elev = min(normalize(H - cameraPosition).y, normalize(T - cameraPosition).y);
+  vSky = smoothstep(0.04, 0.09, elev);
   // warm white with a hint of the theme's glint colour
   vec3 warm = vec3(2.25, 2.0, 1.66);
   vHead = mix(warm, u_pal[4], 0.2);
@@ -117,6 +130,7 @@ varying vec3 vHW;
 varying vec3 vTW;
 varying vec3 vHead;
 varying vec3 vTail;
+varying float vSky;
 ${CROWN_GLSL}
 // Brightness over the flight: quick to light, a slight swell, gone at the end.
 float env(float t, float life) {
@@ -146,7 +160,7 @@ void main() {
     float hc = clamp(vL.z + 0.5 - r, 0.0, 1.0);
     col += vHead * e * (hc * 1.5 + exp(-r * r / (2.0 * hs * hs)) * 0.28);
   }
-  col *= crownVis(mix(vHW, vTW, h)) * vL.w;
+  col *= crownVis(mix(vHW, vTW, h)) * vL.w * vSky;
   if (col.r + col.g + col.b < 1e-4) discard;
   gl_FragColor = vec4(col, 1.0);
 }
@@ -174,6 +188,7 @@ export class Meteors {
       u_fade: shared.u_fade,
       u_dpr: shared.u_dpr,
       u_res: shared.u_res,
+      u_skyRot: shared.u_skyRot,
       u_pal: shared.u_pal,
       u_mA: { value: vec4s(-1e6) },
       u_mB: { value: vec4s(1) },
@@ -252,6 +267,17 @@ export class Meteors {
     if (slot < 0) return null;
     const m = this._plan(camera, rand, like) || (this.force !== null && !like ? this._plan(camera, rand, null, false) : null);
     if (!m) return null;
+    // the path is stored in the sky frame, relative to the camera
+    const rot = -this.uniforms.u_skyRot.value;
+    const c = Math.cos(rot);
+    const s = Math.sin(rot);
+    const cam = camera.position;
+    for (const p of [m.p0, m.p1]) {
+      p.sub(cam);
+      const x = c * p.x - s * p.z;
+      p.z = s * p.x + c * p.z;
+      p.x = x;
+    }
     const birth = time - progress * m.life;
     const tau = (m.life * m.tail) / m.travel;
     const u = this.uniforms;
@@ -322,10 +348,10 @@ export class Meteors {
       if (Math.abs(x) > 0.96 || y > 0.96 || y < 0.12) return false;
       for (const b of boxes) if (x > b[0] && x < b[2] && y > b[1] && y < b[3]) return false;
       const p = this._sky(camera, x, y, this._p);
-      if (p.y < camera.position.y - DIST * 0.04) return false;
-      if (crownMiss(camera.position, p) < 0.97) hidden++;
+      if (p.y < camera.position.y + DIST * 0.1) return false;
+      if (crownMiss(camera.position, p) < 1.12) hidden++;
     }
-    return hidden <= 1;
+    return hidden === 0;
   }
 
   // Page text and buttons (NDC boxes), so meteors cross open sky.
