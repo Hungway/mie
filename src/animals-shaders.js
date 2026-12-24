@@ -25,7 +25,7 @@ export const ANIMAL_VS = /* glsl */ `
 uniform float u_time;
 uniform float u_pixelScale;
 uniform float u_sizeBoost;
-uniform vec3 u_col[4];  // body, rim, hair (mane / tail / beard), accent (horns, hooves)
+uniform vec3 u_col[5];  // body, rim, hair (mane / tail / beard), accent (hooves), horn
 uniform vec4 u_bone[NB];
 uniform vec4 u_state;  // x visibility, y hair flutter, z dissolve progress (0 = whole), w world units per rig unit
 uniform vec4 u_dis;    // dissolve: x rear of the body, y length (rig units), z time since start, -
@@ -102,7 +102,7 @@ void main() {
   vec3 col = u_col[0];
   if (role > 0.5 && role < 1.5) col = u_col[1];
   else if (role > 1.5 && role < 2.5) col = u_col[2];
-  else if (role > 2.5 && role < 3.5) col = u_col[3];
+  else if (role > 2.5 && role < 3.5) col = u_col[4];
   else if (role > 3.5 && role < 4.5) col = vec3(2.6, 2.45, 2.2);
   else if (role > 4.5) col = mix(u_col[1], u_col[3], 0.6);
   vColor = col * gain * fade * u_state.x;

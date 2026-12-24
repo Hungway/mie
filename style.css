@@ -4,13 +4,18 @@
   --ink: rgba(10, 12, 22, 0.58);
   --text: #f4e6cf;
   --seal: #a8352a;
-  --safe-top: env(safe-area-inset-top, 0px);
-  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  /* the screen's insets (notch or island, round corners, home bar), all read through these */
+  --env-top: env(safe-area-inset-top, 0px);
+  --env-right: env(safe-area-inset-right, 0px);
+  --env-bottom: env(safe-area-inset-bottom, 0px);
+  --env-left: env(safe-area-inset-left, 0px);
+  --safe-top: var(--env-top);
+  --safe-bottom: var(--env-bottom);
   /* 1% of the page's width and height; the turned page (body.fake-landscape) swaps them */
   --vw: 1vw;
   --vh: 1vh;
-  --safe-left: env(safe-area-inset-left, 0px);
-  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-left: var(--env-left);
+  --safe-right: var(--env-right);
 }
 
 * { box-sizing: border-box; }
@@ -24,7 +29,24 @@ html, body {
   font-family: 'LXGW WenKai', 'Kaiti SC', 'STKaiti', 'PingFang SC', serif;
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
+  /* the right edge of the corner buttons and their popovers: clear of a phone's island or round
+     corner when it lies on its side (declared on body, so the turned page's insets apply) */
+  --edge-r: max(16px, var(--safe-right));
+  /* no double-tap zoom anywhere; pinches go to the scene */
+  touch-action: manipulation;
+}
+
+/* Nothing on the page is text to pick up: no selection, no loupe, no 拷贝 / 查找 / 翻译 menu on a
+   long press (iOS Safari needs the prefixed names). Only the panel's text fields take a selection. */
+*, *::before, *::after {
+  -webkit-user-select: none;
   user-select: none;
+  -webkit-touch-callout: none;
+}
+input, textarea {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
 }
 
 #scene {
@@ -83,8 +105,8 @@ html, body {
   box-shadow: inset 0 0 0 1.5px rgba(255, 228, 210, 0.32), 0 0 18px rgba(190, 60, 40, 0.25);
   transform: rotate(-4deg) scale(1.5);
   opacity: 0;
-  transition: transform 0.45s cubic-bezier(0.3, 1.6, 0.5, 1), opacity 0.3s ease;
-  transition-delay: 1.5s;
+  /* going away: at once, with the title (a replayed intro must not leave the seal hanging alone) */
+  transition: transform 0.2s ease, opacity 0.2s ease;
 }
 
 .poem span { display: block; }
@@ -113,7 +135,12 @@ html, body {
   text-shadow: 0 0 12px rgba(255, 196, 120, 0.42), 0 0 34px rgba(255, 150, 90, 0.2);
 }
 body.revealed .greeting { clip-path: inset(-60% -14% -60% -14%); opacity: 1; }
-body.revealed .seal { transform: rotate(-4deg) scale(1); opacity: 0.94; }
+/* coming in: pressed down like a stamp once the title has been written out (its clip runs 1.9 s) */
+body.revealed .seal {
+  transform: rotate(-4deg) scale(1);
+  opacity: 0.94;
+  transition: transform 0.42s cubic-bezier(0.3, 1.6, 0.5, 1) 1.85s, opacity 0.22s ease 1.85s;
+}
 body.revealed .poem { opacity: 1; transform: none; }
 
 /* ---------- letter ---------- */
@@ -156,7 +183,7 @@ body.panel-open .letter { opacity: 0; }
   position: fixed;
   transition: opacity 0.35s ease, visibility 0s;
   top: calc(16px + var(--safe-top));
-  right: 16px;
+  right: var(--edge-r);
   display: flex;
   gap: 10px;
   align-items: center;
@@ -216,7 +243,7 @@ body.music-pending #btn-music { animation: music-call 2.8s ease-in-out infinite;
 .panel {
   position: fixed;
   top: calc(66px + var(--safe-top));
-  right: 16px;
+  right: var(--edge-r);
   z-index: 5;
   width: 300px;
   max-height: calc(100 * var(--vh) - 82px - var(--safe-top));
@@ -392,13 +419,14 @@ body.music-pending .sound-hint { opacity: 1; animation: sound-breathe 3.2s ease-
 
 .brand {
   position: fixed;
-  right: 18px;
+  right: max(18px, calc(var(--safe-right) + 2px));
   bottom: calc(16px + var(--safe-bottom));
   font-family: 'Noto Serif SC', serif;
   font-size: 11px;
   letter-spacing: 0.3em;
   color: rgba(242, 214, 165, 0.38);
   pointer-events: none;
+  transition: opacity 0.8s ease;
 }
 
 /* ---------- phones (portrait; the turned page lays out as landscape) ---------- */
@@ -481,7 +509,19 @@ body.counting .countdown { opacity: 1; transition-duration: 0.45s; }
 .title-block { transition: opacity 0.8s ease; }
 body.fw-show .title-block,
 body.fw-show .poem,
+body.fw-show .brand,
 body.fw-show .letter { opacity: 0; transition: opacity 0.8s ease; }
+
+/* The corner buttons (and the folded mark of 全屏) step aside for the whole show, countdown to
+   the last falling spark, and come back softly; hidden, they cannot be pressed. */
+body.fw-show .top-right,
+body.fw-show.immersive .unfold {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.5s ease, visibility 0s 0.5s;
+}
+body:not(.fw-show) .top-right { transition: opacity 0.55s ease, visibility 0s; }
 
 /* ---------- hidden page texts (panel toggles, or notitle / nopoem / nobrand / noletter in the link) ---------- */
 body.no-title .title-block { visibility: hidden; }
@@ -494,7 +534,7 @@ body.no-letter .letter { visibility: hidden; }
 .unfold {
   position: fixed;
   top: calc(16px + var(--safe-top));
-  right: 12px;
+  right: calc(var(--edge-r) - 4px);
   z-index: 5;
   width: 44px;
   height: 40px;
@@ -542,13 +582,14 @@ body.fake-landscape {
   /* the island and the home bar now sit on the left and right edges */
   --safe-top: 0px;
   --safe-bottom: 0px;
-  --safe-left: env(safe-area-inset-top, 0px);
-  --safe-right: env(safe-area-inset-bottom, 0px);
+  --safe-left: var(--env-top);
+  --safe-right: var(--env-bottom);
 }
-body.fake-landscape .top-right,
-body.fake-landscape .panel,
-body.fake-landscape .unfold { right: calc(16px + env(safe-area-inset-bottom, 0px) * 0.6); }
-body.fake-landscape .music-pop { right: calc(16px + env(safe-area-inset-bottom, 0px) * 0.6); max-height: calc(var(--tw) - 82px); }
+/* music.css places the popover; it keeps to the same edge as the buttons */
+body .music-pop { right: var(--edge-r); }
+body.fake-landscape .music-pop { max-height: calc(var(--tw) - 82px); }
+/* the panel scrolls by a drag mapped into the turned frame (main.js), not by the browser's own */
+body.fake-landscape .panel, body.fake-landscape .music-pop { touch-action: none; }
 
 /* room for 竖屏 on the same row as 星河散开 · 重播开场 · 全屏 */
 body.fake-landscape .panel { width: 340px; }
@@ -566,8 +607,9 @@ body.short-land .greeting { font-size: calc(28px * var(--title-k, 1)); }
 body.short-land .seal { width: 18px; height: 34px; font-size: 12px; border-radius: 2px; }
 body.short-land .poem {
   left: auto;
-  right: max(18px, calc(var(--safe-right) + 10px));
-  top: calc(72px + var(--safe-top));
+  /* its two columns stand under the music button, on the buttons' edge */
+  right: calc(var(--edge-r) + 3px);
+  top: calc(74px + var(--safe-top));
   font-size: 12px;
   letter-spacing: 0.45em;
 }
@@ -575,10 +617,11 @@ body.short-land .poem span + span { margin-right: 8px; }
 body.short-land .letter {
   left: max(calc(5 * var(--vw)), calc(var(--safe-left) + 10px));
   right: auto;
-  top: calc(36 * var(--vh));
-  max-width: calc(34 * var(--vw));
-  font-size: 13.5px;
-  line-height: 1.75;
+  /* closer under the title, one step larger: it reads as the title's own column, not a footnote */
+  top: calc(30 * var(--vh));
+  max-width: calc(36 * var(--vw));
+  font-size: 14.5px;
+  line-height: 1.8;
 }
 body.short-land .letter-to,
-body.short-land .letter-lines div { min-height: 1.75em; }
+body.short-land .letter-lines div { min-height: 1.8em; }

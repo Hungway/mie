@@ -4,6 +4,13 @@
 // as before. Below it the camera eases down to its lowest point while the gaze lifts, smoothly
 // (the two always add up to the drag), so you can look up at the stars overhead. After about
 // 8 s without touching, a lifted gaze drifts back to the default view; resetLook() snaps back.
+//
+// Most drags mean "turn the tree", so looking up takes a clear intent. Each drag first travels
+// LOCK_PX and is then locked: mostly sideways (anything flatter than about 56°) only turns the
+// tree; only an upright drag moves the pitch. The pitch stops at the knee (the lowest camera),
+// and an upright drag must keep pushing up past it for LOOK_PULL of the screen height, against a
+// slight give, before the gaze starts to lift; let go earlier and it springs back. Inertia and
+// pinching never lift the gaze.
 import { clamp } from './util.js';
 
 const PITCH_MAX = 0.75;
@@ -12,6 +19,11 @@ const EL_DROP = 0.15; // how much lower than the knee the camera itself can go
 const PITCH_MIN = PITCH_KNEE - 1.3; // gaze lifted by about 1.15 rad (66°) at the bottom
 const PITCH_HOME = 0.15;
 const LOOK_RETURN_AFTER = 8;
+const LOCK_PX = 12; // travel before a drag is judged sideways or upright
+const LOCK_SURE_PX = 48; // until then a drag judged upright may still turn out sideways
+const UPRIGHT = 1.5; // |dy| > UPRIGHT * |dx| locks a drag as upright (about 56° or steeper)
+const LOOK_PULL = 0.28; // push past the knee, as a share of the screen height, to start looking up
+const GIVE = 0.05; // how far (radians) the pitch yields past the knee while pushing
 
 export class Orbit {
   // toView maps screen coordinates to the page's own frame (the page may be drawn turned a quarter).
@@ -33,6 +45,8 @@ export class Orbit {
     this.pinchStart = 0;
     this.zoomStart = 1;
     this.down = null;
+    this.lookMode = false; // the gaze may go below the knee (looking up at the sky)
+    this.drag = null; // the current one-finger drag: { sx, sy, lock: 'h' | 'v' | null, pull, mayLook }
     this._bind();
   }
 
@@ -44,10 +58,14 @@ export class Orbit {
       this.pointers.set(e.pointerId, { x, y });
       if (this.pointers.size === 1) {
         this.down = { x, y, t: performance.now(), moved: 0 };
+        this.drag = { sx: x, sy: y, lock: null, pull: 0, mayLook: true };
+        this.vAz = 0;
+        this.vEl = 0;
       } else if (this.pointers.size === 2) {
         this.pinchStart = this._pinchDist();
         this.zoomStart = this.zoom;
         this.down = null;
+        this._endDrag();
       }
       this.idle = 0;
     });
@@ -65,12 +83,35 @@ export class Orbit {
         return;
       }
       if (this.down) this.down.moved += Math.abs(dx) + Math.abs(dy);
-      const k = 1 / Math.max(320, Math.min(window.innerWidth, window.innerHeight));
-      this.vAz = -dx * k * 3.2;
-      this.vEl = dy * k * 1.6;
-      this.azimuth += this.vAz;
-      this.pitch = clamp(this.pitch + this.vEl, PITCH_MIN, PITCH_MAX);
+      // the finger left over from a pinch starts a fresh drag that may not lift the gaze
+      const g = (this.drag ||= { sx: x - dx, sy: y - dy, lock: null, pull: 0, mayLook: false });
       this.idle = 0;
+      let mx = dx;
+      let my = dy;
+      const tx = x - g.sx;
+      const ty = y - g.sy;
+      const travel = Math.hypot(tx, ty);
+      if (!g.lock) {
+        if (travel < LOCK_PX) return;
+        // the travel that decided the lock is applied now, so the drag does not lag
+        mx = tx;
+        my = ty;
+        g.lock = Math.abs(ty) > UPRIGHT * Math.abs(tx) ? 'v' : 'h';
+      } else if (g.lock === 'v' && g.pull === 0 && travel < LOCK_SURE_PX && Math.abs(ty) < Math.abs(tx)) {
+        // a shaky start misjudged as upright: still early, so turn it into a sideways drag
+        g.lock = 'h';
+        mx = tx;
+      }
+      const k = 1 / Math.max(320, Math.min(window.innerWidth, window.innerHeight));
+      if (g.lock === 'h') {
+        this.vAz = -mx * k * 3.2;
+        this.vEl = 0;
+        this.azimuth += this.vAz;
+        return;
+      }
+      this.vAz = 0;
+      this.vEl = my * k * 1.6;
+      this._dragPitch(g, my, this.vEl);
     });
     const up = (e) => {
       if (this.down && this.pointers.size === 1 && this.down.moved < 8 && performance.now() - this.down.t < 450) {
@@ -78,7 +119,10 @@ export class Orbit {
       }
       this.pointers.delete(e.pointerId);
       if (this.pointers.size < 2) this.pinchStart = 0;
-      if (this.pointers.size === 0) this.down = null;
+      if (this.pointers.size === 0) {
+        this.down = null;
+        this._endDrag();
+      }
     };
     el.addEventListener('pointerup', up);
     el.addEventListener('pointercancel', up);
@@ -93,6 +137,47 @@ export class Orbit {
     );
   }
 
+  // An upright drag moves the pitch by d. Outside look mode the pitch stops at the knee; pushing
+  // on past it (finger moving up) builds `pull`, shown as a slight give, until it is long enough
+  // to switch look mode on.
+  _dragPitch(g, dyPx, d) {
+    if (this.lookMode) {
+      this.pitch = clamp(this.pitch + d, PITCH_MIN, PITCH_MAX);
+      if (this.pitch >= PITCH_KNEE) this.lookMode = false;
+      return;
+    }
+    if (g.pull === 0) {
+      if (d >= 0 || this.pitch + d >= PITCH_KNEE) {
+        this.pitch = clamp(this.pitch + d, PITCH_KNEE, PITCH_MAX);
+        return;
+      }
+      // reaching the knee: only the rest of this move pushes past it
+      dyPx *= 1 - Math.max(0, this.pitch - PITCH_KNEE) / -d;
+    }
+    g.pull = Math.max(0, g.pull - dyPx);
+    this.vEl = 0;
+    const need = LOOK_PULL * Math.max(1, this._viewH());
+    if (g.mayLook && g.pull >= need) {
+      // the pitch already sits at the end of the give; the gaze lifts from here on
+      this.lookMode = true;
+      g.pull = 0;
+      return;
+    }
+    this.pitch = PITCH_KNEE - GIVE * (1 - Math.exp(-g.pull / (need * 0.5)));
+  }
+
+  // Height of the page's own frame in pixels (toView may turn the page a quarter).
+  _viewH() {
+    const [, y0] = this.toView(0, 0);
+    const [, y1] = this.toView(0, window.innerHeight);
+    const [, y2] = this.toView(window.innerWidth, 0);
+    return Math.max(Math.abs(y1 - y0), Math.abs(y2 - y0)) || window.innerHeight;
+  }
+
+  _endDrag() {
+    this.drag = null;
+  }
+
   _pinchDist() {
     const pts = [...this.pointers.values()];
     return Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) || 1;
@@ -102,7 +187,13 @@ export class Orbit {
     this.idle += dt;
     if (this.pointers.size === 0) {
       this.azimuth += this.vAz;
-      this.pitch = clamp(this.pitch + this.vEl, PITCH_MIN, PITCH_MAX);
+      // inertia never carries the pitch past the knee unless already looking up
+      const lo = this.lookMode ? PITCH_MIN : Math.min(PITCH_KNEE, this.pitch);
+      this.pitch = clamp(this.pitch + this.vEl, lo, PITCH_MAX);
+      if (this.pitch <= lo && this.vEl < 0) this.vEl = 0;
+      if (this.lookMode && this.pitch >= PITCH_KNEE) this.lookMode = false;
+      // a push that fell short of looking up springs back to the knee
+      if (!this.lookMode && this.pitch < PITCH_KNEE) this.pitch += (PITCH_KNEE - this.pitch) * (1 - Math.exp(-dt * 9));
       const damp = Math.exp(-dt * 3.5);
       this.vAz *= damp;
       this.vEl *= damp;
@@ -125,6 +216,7 @@ export class Orbit {
   }
   set elevation(v) {
     this.pitch = clamp(v, PITCH_MIN, PITCH_MAX);
+    this.lookMode = this.pitch < PITCH_KNEE;
   }
   get look() {
     const t = PITCH_KNEE - this.pitch;
@@ -137,6 +229,8 @@ export class Orbit {
       this.pitch = PITCH_HOME;
       this.vEl = 0;
     }
+    this.lookMode = false;
+    if (this.drag) this.drag.pull = 0;
   }
 
   apply(camera, target) {

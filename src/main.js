@@ -218,6 +218,23 @@ exp.on('fireworksready', (fw) => {
 });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const nextFrame = () => new Promise((r) => requestAnimationFrame(r));
+// The show wants the tree standing: a tree still growing is brought to the end of its intro within
+// about a second (the scene's own clock, exp.introTime, is moved on; the intro ends at 7.4 s), and a
+// scattered tree (星河散开) gathers again.
+const INTRO_END = 7.5;
+async function readyTree(sec = 1) {
+  if (exp.scatterTarget > 0) setScatter(false);
+  if (exp._introDone || exp.frozen || exp.introTime >= INTRO_END) return;
+  const from = exp.introTime;
+  const t0 = performance.now();
+  for (let k = 0; k < 1 && !exp._introDone; ) {
+    await nextFrame();
+    k = Math.min(1, (performance.now() - t0) / (sec * 1000));
+    const e = k * k * (3 - 2 * k);
+    exp.introTime = Math.max(exp.introTime, from + (INTRO_END - from) * e);
+  }
+}
 async function fireworkShow() {
   const fw = exp.fireworks;
   if (!fw || showing) return;
@@ -230,7 +247,9 @@ async function fireworkShow() {
   btn.classList.add('busy');
   // Page text steps aside while the sky has the stage; the camera eases back to the standard view.
   exp.stageCamera?.(true);
+  // the page text and the corner buttons step aside (style.css) until the last spark is down
   body.classList.add('fw-show');
+  await readyTree();
   // 三·二·一 in glyph sparks whose strokes merge from one numeral into the next (fireworks.js); the
   // DOM countdown is only the fallback.
   const lead = fw.countdown ? await fw.countdown({ distance: exp.orbit?.baseDistance }).catch(() => 0) : 0;
@@ -260,7 +279,7 @@ async function fireworkShow() {
   // Follow the show's own clock, which stops with the tab; the visible-time cap is only a safety net.
   await sleep(4000);
   let waited = 4;
-  while (fw.showPlaying && waited < duration + 15) {
+  while ((fw.showPlaying || exp.animals?.playing) && waited < duration + 15) {
     await sleep(250);
     if (!document.hidden) waited += 0.25;
   }
@@ -425,12 +444,13 @@ exp.on('qualitychange', ({ id, auto } = {}) => {
   if (panelOpen()) showStats();
 });
 
-$('btn-scatter').addEventListener('click', (e) => {
-  const on = !e.currentTarget.classList.contains('active');
-  e.currentTarget.classList.toggle('active', on);
-  e.currentTarget.textContent = on ? '聚成灯树' : '星河散开';
+function setScatter(on) {
+  const b = $('btn-scatter');
+  b.classList.toggle('active', on);
+  b.textContent = on ? '聚成灯树' : '星河散开';
   exp.setScatter(on);
-});
+}
+$('btn-scatter').addEventListener('click', (e) => setScatter(!e.currentTarget.classList.contains('active')));
 $('btn-replay').addEventListener('click', () => {
   exp.replayIntro();
   if (sound.running) sound.startMusic(performance.now(), { fromStart: true });
@@ -609,6 +629,58 @@ for (const el of [inTitle, inTo, inLetter]) el.addEventListener('keydown', (e) =
 setTimeout(() => body.classList.add('hint-off'), 20000);
 
 if (exp.params.has('scatter')) {
-  exp.scatter = exp.scatterTarget = 1;
+  setScatter(true);
+  exp.scatter = 1;
+}
+
+// ---------- the page is a picture, not a document ----------
+// No text selection, no long-press menu, no page zoom (style.css does the rest); the panel's
+// text fields keep theirs.
+const isField = (t) => t instanceof Element && !!t.closest('input, textarea');
+for (const type of ['selectstart', 'contextmenu']) {
+  document.addEventListener(type, (e) => {
+    if (!isField(e.target)) e.preventDefault();
+  });
+}
+// iOS Safari pinches the whole page despite touch-action; its own gesture events can stop that
+for (const type of ['gesturestart', 'gesturechange']) document.addEventListener(type, (e) => e.preventDefault());
+
+// ---------- the turned page: the panel and the music popover scroll by a drag in the turned frame ----------
+// (the browser would scroll them along the screen's own axis, which is sideways on the turned page)
+{
+  let drag = null;
+  const box = (t) => (t instanceof Element ? t.closest('#panel, #music-pop') : null);
+  window.addEventListener('touchstart', (e) => {
+    const el = body.classList.contains('fake-landscape') && e.touches.length === 1 ? box(e.target) : null;
+    // (from a text field too: a plain tap still focuses it, only a drag scrolls)
+    if (!el || e.target.closest?.('input[type=range]')) return (drag = null);
+    // the turned frame's y is the screen's x, read right to left
+    drag = { el, x: e.touches[0].clientX, v: 0, t: performance.now() };
+  }, { passive: true });
+  window.addEventListener('touchmove', (e) => {
+    if (!drag) return;
+    const x = e.touches[0].clientX;
+    const now = performance.now();
+    const dy = drag.x - x;
+    drag.el.scrollTop -= dy;
+    drag.v = (-dy / Math.max(now - drag.t, 1)) * 0.8 + drag.v * 0.2;
+    drag.x = x;
+    drag.t = now;
+    e.preventDefault();
+  }, { passive: false });
+  window.addEventListener('touchend', () => {
+    if (!drag) return;
+    // a little glide after the finger lets go
+    const { el } = drag;
+    let v = drag.v * 16;
+    drag = null;
+    const glide = () => {
+      if (Math.abs(v) < 0.3) return;
+      el.scrollTop += v;
+      v *= 0.93;
+      requestAnimationFrame(glide);
+    };
+    requestAnimationFrame(glide);
+  }, { passive: true });
 }
 if (params.has('panel')) openOnly('panel');

@@ -527,7 +527,8 @@ export class Experience {
     // the left, so the tree moves right by SHORT_LAND_SHIFT of the width (taps follow, the ray uses
     // the same projection).
     this.shortLand = w > h && h < 500;
-    if (this.shortLand) this.camera.setViewOffset(w, h, -SHORT_LAND_SHIFT * w, 0, w, h);
+    // (_shiftK eases to 0 during the fireworks show, which has the whole width: see _stageFrame)
+    if (this.shortLand) this.camera.setViewOffset(w, h, -SHORT_LAND_SHIFT * w * (this._shiftK ?? 1), 0, w, h);
     else this.camera.clearViewOffset();
     this.camera.updateProjectionMatrix();
     const fov = THREE.MathUtils.degToRad(this.camera.fov);
@@ -573,6 +574,15 @@ export class Experience {
 
   _stageFrame(dt) {
     const S = this._stage;
+    // phones on their side: the page text steps aside for the show, so the tree comes back to the middle
+    const want = S ? 0 : 1;
+    if (this.shortLand && (this._shiftK ?? 1) !== want) {
+      const k0 = this._shiftK ?? 1;
+      this._shiftK = Math.abs(want - k0) < 0.002 ? want : k0 + (want - k0) * (1 - Math.exp(-dt * 3));
+      const { w, h } = this.viewSize();
+      this.camera.setViewOffset(w, h, -SHORT_LAND_SHIFT * w * this._shiftK, 0, w, h);
+      this.camera.updateProjectionMatrix();
+    }
     if (!S) return;
     const o = this.orbit;
     S.t += dt;
@@ -649,6 +659,8 @@ export class Experience {
 
   replayIntro() {
     this.introTime = 0;
+    this._introDone = false;
+    this._revealSent = false;
     this._emit('introstart');
   }
 

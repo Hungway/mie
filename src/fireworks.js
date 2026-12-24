@@ -11,6 +11,7 @@
 //   fw.playShow();
 import * as THREE from 'three';
 import { FW_VS, FW_FS, CD_VS } from './fireworks-shaders.js';
+import { THEMES } from './themes.js';
 
 const STRIDE = 24;
 const M_STREAK = 0;
@@ -39,18 +40,14 @@ const TEXT_FONT = { family: FONT_FAMILY, weight: FONT_WEIGHT, stack: FONT_STACK 
 // The countdown is brush-written: 芝麻行 (the lanterns' font; its page subset carries 三二一).
 const COUNTDOWN_FONT = { family: 'Zhi Mang Xing', weight: 400, stack: '"Zhi Mang Xing", "Kaiti SC", "STKaiti", "KaiTi", serif' };
 
-export const FIREWORK_TYPES = ['peony', 'chrysanthemum', 'willow', 'ring', 'crossette', 'strobe', 'brocade', 'palm', 'crackle'];
+// 牡丹 peony (crisp ball), 菊 chrysanthemum (long tails), 柳 willow, 环 ring, 十字 crossette,
+// 闪烁 strobe, 锦冠 brocade, 棕榈 palm, 龙蛋 crackle, 土星 saturn (ball and ring), 千轮 senrin
+// (a cluster of small bursts popping one after another), 子母 multibreak (every star blooms
+// again), 马尾 horsetail (a fountain that falls like a horse's tail).
+export const FIREWORK_TYPES = ['peony', 'chrysanthemum', 'willow', 'ring', 'crossette', 'strobe', 'brocade', 'palm', 'crackle', 'saturn', 'senrin', 'multibreak', 'horsetail'];
 
-// 鎏金灯火: champagne gold, warm white, silver, soft amber, then pastel lantern hues.
-export const GILDED_PALETTE = [
-  [2.3, 1.62, 0.8],
-  [2.25, 1.98, 1.62],
-  [1.8, 1.9, 2.15],
-  [2.45, 1.22, 0.42],
-  [1.05, 2.05, 1.5],
-  [2.4, 1.3, 0.86],
-  [1.1, 1.62, 2.45],
-];
+// 鎏金灯火 (the default set): star colours, special looks and text colours come from themes.js.
+export const GILDED_PALETTE = THEMES.gilded.fireworks;
 
 const GOLD = [2.3, 1.52, 0.66];
 const CHARCOAL = [2.05, 1.02, 0.3];
@@ -65,42 +62,68 @@ const CRACKLE_WHITE = [3.0, 2.75, 2.3];
 const TEXT_GOLD = [2.35, 1.6, 0.74];
 const TEXT_WHITE = [2.3, 2.02, 1.6];
 
+// Random shells (a tap on the sky, the far-off ambient ones): every type, never the same look twice
+// in a row (see _randomType).
 const TYPE_WEIGHTS = [
-  ['peony', 1.2],
-  ['chrysanthemum', 1.1],
-  ['willow', 0.9],
+  ['peony', 1.1],
+  ['chrysanthemum', 1.0],
+  ['willow', 0.8],
   ['ring', 0.7],
-  ['crossette', 0.7],
+  ['crossette', 0.6],
   ['strobe', 0.6],
-  ['brocade', 0.9],
+  ['brocade', 0.8],
   ['palm', 0.6],
+  ['crackle', 0.4],
+  ['saturn', 0.8],
+  ['senrin', 0.7],
+  ['multibreak', 0.7],
+  ['horsetail', 0.6],
 ];
-const AMBIENT_TYPES = ['peony', 'peony', 'chrysanthemum', 'willow', 'ring', 'strobe', 'brocade', 'crossette'];
+// shapes that read alike from afar: a random pick avoids the previous shell's group
+const LOOK = { peony: 0, saturn: 1, ring: 1, chrysanthemum: 2, brocade: 3, willow: 3, horsetail: 4, palm: 5, crossette: 6, multibreak: 6, senrin: 7, crackle: 7, strobe: 8 };
+// gilded defaults for fireworkTone (themes.js)
+const TONE = {
+  willowHead: WILLOW_HEAD,
+  willowTrail: CHARCOAL,
+  brocadeHead: BROCADE_HEAD,
+  brocadeTrail: [2.4, 1.5, 0.55],
+  palmHead: [2.6, 1.9, 0.9],
+  palmTrail: [2.35, 1.4, 0.5],
+  residue: [2.3, 1.55, 0.72],
+  rocketHead: ROCKET_HEAD,
+  rocketDust: ROCKET_DUST,
+  strobe: SILVER,
+  white: HOT_WHITE,
+  gold: GOLD,
+  accent: GOLD,
+  goldShare: 0,
+};
 
 // Show: [launch time, type, u, v, depth behind the tree, scale, colour]
 // u, v: where the burst centre sits on screen (NDC, -1..1); every shell is kept fully in frame.
 // Colour is a palette index (or omitted for the type's own colour).
+// Neighbouring shells differ in shape (ball, tails, ring, cluster, fountain ...).
 const SHOW = [
   [0.0, 'peony', -0.48, 0.42, 9, 0.82, 0],
   [1.1, 'chrysanthemum', 0.5, 0.46, 11, 0.86, 1],
-  [2.3, 'ring', -0.08, 0.6, 15, 0.86, 4],
+  [2.3, 'saturn', -0.08, 0.6, 15, 0.86, 0],
   [3.3, 'strobe', 0.64, 0.26, 9, 0.78],
-  [3.9, 'crossette', -0.64, 0.3, 10, 0.86, 0],
-  [5.0, 'peony', -0.34, 0.56, 12, 0.95, 5],
-  [5.12, 'peony', 0.34, 0.56, 12, 0.95, 6],
+  [3.9, 'multibreak', -0.64, 0.3, 10, 0.86, 2],
+  [5.0, 'ring', -0.34, 0.56, 12, 0.95, 3],
+  [5.12, 'peony', 0.34, 0.56, 12, 0.95, 1],
   [6.2, 'palm', 0.02, 0.46, 13, 1.0],
-  [7.3, 'brocade', -0.55, 0.42, 12, 0.95],
+  [7.3, 'senrin', -0.55, 0.42, 12, 0.95, 0],
   [7.7, 'brocade', 0.55, 0.42, 12, 0.95],
-  [8.8, 'chrysanthemum+crackle', 0.04, 0.58, 15, 1.05, 2],
+  [8.8, 'horsetail', 0.04, 0.5, 15, 1.05, 4],
   [9.9, 'peony', -0.74, 0.22, 10, 0.75, 3],
-  [10.1, 'peony', 0.74, 0.22, 10, 0.75, 4],
+  [10.1, 'crossette', 0.74, 0.22, 10, 0.75, 1],
   [10.3, 'strobe', -0.36, 0.64, 13, 0.8],
-  [10.5, 'crossette', 0.4, 0.62, 13, 0.8, 1],
-  [10.7, 'ring', 0.0, 0.66, 16, 0.9, 6],
-  [10.9, 'peony', -0.52, 0.44, 11, 0.85, 5],
-  [11.1, 'peony', 0.52, 0.44, 11, 0.85, 0],
+  [10.5, 'saturn', 0.4, 0.62, 13, 0.8, 5],
+  [10.7, 'chrysanthemum+crackle', 0.0, 0.66, 16, 0.9, 6],
+  [10.9, 'senrin', -0.52, 0.44, 11, 0.85, 2],
+  [11.1, 'multibreak', 0.52, 0.44, 11, 0.85, 0],
   [11.45, 'willow', -0.5, 0.5, 13, 1.0],
-  [11.6, 'willow', 0.5, 0.5, 13, 1.0],
+  [11.6, 'horsetail', 0.5, 0.46, 13, 0.95, 1],
   [11.8, 'willow+crackle', 0.0, 0.58, 16, 1.12],
 ];
 const SHOW_TEXT_AT = 12.9;
@@ -111,11 +134,21 @@ const SHOW_TEXT = '新春快乐';
 const COUNTDOWN_DIGITS = ['三', '二', '一'];
 const COUNTDOWN_BURST = 3.0; // the 1 bursts here: start the show now
 const COUNTDOWN_TAIL = 2.0; // the burst sparks fade out over this
+const CD_FIT = 0.9; // widest a later numeral may be, as a fraction of the width of 三
+const CD_FIT_Y = 0.55; // its height shrinks by fit^this (keeps the brush stroke's body)
 // Lights down for the countdown: the tree dims to TREE_DIM over DIM_IN, and comes back over DIM_OUT
 // from the burst of 一.
 const TREE_DIM = 0.22; // shader factor; reads as about 40% on screen (bloom and display gamma lift it)
 const DIM_IN = 0.7;
 const DIM_OUT = 0.8;
+// Phones on their side (short landscape, under 500 CSS px high): the crown fills the height, so
+// the text firework goes as high as the goat standing on it allows (its head LAND_HEAD below the
+// top of the view, in NDC), at LAND_TEXT_H of the view height, and
+// the tree dims to LAND_TEXT_DIM while the greeting is up (the glyphs reach into the crown).
+const LAND_HEAD = 0.85; // the head check (animals.js) does not count the horns: 0.85 keeps their tips ~6% clear
+const LAND_TEXT_H = 0.19; // text height as a fraction of 2 (NDC span): about 9.5% of the view
+const LAND_GOAT = 1.36; // goat feet + head above the text centre, in text heights (animals.js)
+const LAND_TEXT_DIM = 0.5;
 
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const smooth = (a, b, x) => {
@@ -162,6 +195,9 @@ export class Fireworks {
     this.density = density;
     this._rand = mulberry32(seed ?? (Math.random() * 2 ** 31) | 0);
     this.palette = GILDED_PALETTE.map((c) => c.slice());
+    this.tone = { ...TONE };
+    this.textColors = [TEXT_GOLD, TEXT_WHITE];
+    this._lastLook = -1;
 
     this.array = new Float32Array(this.capacity * STRIDE);
     this.buffer = new THREE.InterleavedBuffer(this.array, STRIDE);
@@ -256,9 +292,18 @@ export class Fireworks {
     this._applyDpr();
   }
 
-  setPalette(colors) {
-    const list = (colors || []).map((c) => this._toColor(c)).filter(Boolean);
+  // Star colours of the shells. A theme's own list (THEMES[id].fireworks) also brings its special
+  // looks and text colours (fireworkTone, textColors); `theme` (an id or a theme object) names it
+  // directly.
+  setPalette(colors, theme) {
+    const t = typeof theme === 'string' ? THEMES[theme] : theme || Object.values(THEMES).find((x) => x.fireworks === colors) || (colors ? null : THEMES.gilded);
+    const list = (colors || t?.fireworks || []).map((c) => this._toColor(c)).filter(Boolean);
     this.palette = list.length ? list : GILDED_PALETTE.map((c) => c.slice());
+    if (t || !colors) {
+      this.tone = { ...TONE, ...(t?.fireworkTone || {}) };
+      const tc = t?.textColors;
+      this.textColors = tc?.length >= 2 ? [tc[0].slice(), tc[1].slice()] : [TEXT_GOLD, TEXT_WHITE];
+    }
   }
 
   setAmbient(on) {
@@ -323,7 +368,7 @@ export class Fireworks {
     const delay = opts.delay || 0;
     const gain = opts.gain ?? 1;
     const T = opts.flight ?? this._flightTime(from, to);
-    const vEnd = this._rocket(from, to, this.now + delay, T, gain, type === 'palm');
+    const vEnd = this._rocket(from, to, this.now + delay, T, gain, type === 'palm' || type === 'horsetail');
     this._fire('launch', { position: from.clone(), to: to.clone(), delay, flight: T, type, ambient: !!opts.ambient });
     const info = this._burstAt(to, type, {
       colors: opts.colors,
@@ -395,6 +440,7 @@ export class Fireworks {
       cam.matrixWorld.extractBasis(right, up, back);
       camPos.setFromMatrixPosition(cam.matrixWorld);
     }
+    const land = !opts.center && !opts.height && this._shortLand(cam);
     const centre = opts.center ? toVec3(opts.center, new THREE.Vector3()) : this._textCentre(cam, new THREE.Vector3());
     const start = this.now + delay;
     let tBurst = start;
@@ -419,15 +465,16 @@ export class Fireworks {
       const asp = cam ? cam.aspect : this._aspect;
       const visH = 2 * dist * tanH;
       const wFrac = asp < 0.8 ? 0.68 : 0.8;
-      height = Math.min(visH * 0.155, (2 * dist * tanH * asp * wFrac) / (g.wPx / g.hPx), 3.2);
+      height = Math.min(visH * (land ? LAND_TEXT_H / 2 : 0.155), (2 * dist * tanH * asp * wFrac) / (g.wPx / g.hPx), 3.2);
     }
+    if (land) this._textDim = { at: tBurst, end: tBurst + TEXT_FLY + TEXT_HOLD + 0.2 };
     const s = height / g.hPx;
     burstInfo.width = g.wPx * s;
     burstInfo.height = height;
     const spacing = g.step * s;
     const size = clamp(spacing * 0.85, 0.03, 0.07);
-    const colA = opts.colors?.[0] ? this._toColor(opts.colors[0]) : TEXT_GOLD;
-    const colB = opts.colors?.[1] ? this._toColor(opts.colors[1]) : TEXT_WHITE;
+    const colA = opts.colors?.[0] ? this._toColor(opts.colors[0]) : this.textColors[0];
+    const colB = opts.colors?.[1] ? this._toColor(opts.colors[1]) : this.textColors[1];
     const gain = opts.gain ?? 1;
     const halfW = (g.wPx * s) / 2;
     const r = this._rand;
@@ -460,10 +507,10 @@ export class Fireworks {
       S.x3 = hold;
       this._emit(S);
     }
-    // A light gold shell around the text so the reveal still reads as a firework.
-    const c = this._ctx(centre, tBurst, Math.max(0.6, halfW / 5.2), [GOLD, HOT_WHITE], 0.5 * gain, false, null, 0.55);
-    this._textAccent(c, halfW * 1.15);
-    this._flash(c, GOLD, 1.1);
+    // A light glitter shell in the text colour around the text so the reveal still reads as a firework.
+    const c = this._ctx(centre, tBurst, Math.max(0.6, halfW / 5.2), [colA, HOT_WHITE], 0.5 * gain, false, null, 0.55);
+    this._textAccent(c, halfW * 1.15, colA);
+    this._flash(c, colA, 1.1);
     this._flush();
     return tBurst - this.now + TEXT_FLY + TEXT_HOLD + 0.45 + TEXT_FALL;
   }
@@ -477,8 +524,9 @@ export class Fireworks {
   async countdown(opts = {}) {
     const cd = await this._countdownCloud(COUNTDOWN_DIGITS, this._cdCount(opts.density));
     if (!cd) return 0;
-    const colA = opts.colors?.[0] ? this._toColor(opts.colors[0]) : TEXT_GOLD;
-    const colB = opts.colors?.[1] ? this._toColor(opts.colors[1]) : TEXT_WHITE;
+    const colA = opts.colors?.[0] ? this._toColor(opts.colors[0]) : this.textColors[0];
+    const colB = opts.colors?.[1] ? this._toColor(opts.colors[1]) : this.textColors[1];
+    this._cdCol = colA;
     cd.uniforms.u_colA.value.set(...colA);
     cd.uniforms.u_colB.value.set(...colB);
     this._cdDist = opts.distance || 0;
@@ -499,9 +547,15 @@ export class Fireworks {
   // numerals are up, back to 1 within DIM_OUT of the burst. bindDimmer() hands over a uniform
   // ({ value }) that update() keeps at this value.
   get treeDim() {
+    let k = 1;
     const t = this.countdownTime;
-    if (t < 0) return 1;
-    return 1 - (1 - TREE_DIM) * smooth(0, DIM_IN, t) * (1 - smooth(COUNTDOWN_BURST, COUNTDOWN_BURST + DIM_OUT, t));
+    if (t >= 0) k = 1 - (1 - TREE_DIM) * smooth(0, DIM_IN, t) * (1 - smooth(COUNTDOWN_BURST, COUNTDOWN_BURST + DIM_OUT, t));
+    const D = this._textDim;
+    if (D) {
+      if (this.now > D.end + 1) this._textDim = null;
+      else k *= 1 - (1 - LAND_TEXT_DIM) * smooth(D.at - 0.2, D.at + 0.5, this.now) * (1 - smooth(D.end, D.end + 1, this.now));
+    }
+    return k;
   }
 
   bindDimmer(uniform) {
@@ -599,7 +653,7 @@ export class Fireworks {
     const ang = Math.atan2(this._fwd.z, this._fwd.x) + (r() - 0.5) * 1.9;
     const R = 35 + 25 * r();
     const to = new THREE.Vector3(Math.cos(ang) * R, 5.5 + 6 * r(), Math.sin(ang) * R);
-    const type = AMBIENT_TYPES[Math.floor(r() * AMBIENT_TYPES.length)];
+    const type = this._randomType();
     const scale = 0.55 + 0.25 * r();
     if (r() < 0.6) this.launch({ to, type, scale, gain: 0.7, ambient: true });
     else this.burst({ at: to, type, scale, gain: 0.7, ambient: true });
@@ -682,10 +736,18 @@ export class Fireworks {
     if (!cam) return out.set(0, 11, -6);
     cam.updateMatrixWorld();
     const top = this._tmpB.copy(TREE_TOP).project(cam).y;
-    const v = top < 0.62 ? Math.min(top + 0.18, 0.76) : 0.55;
+    let v = top < 0.62 ? Math.min(top + 0.18, 0.76) : 0.55;
+    // short landscape: as high as the goat's headroom allows (see LAND_HEAD)
+    if (this._shortLand(cam)) v = LAND_HEAD - LAND_GOAT * LAND_TEXT_H;
     const o = this._tmpA.setFromMatrixPosition(cam.matrixWorld);
     const dir = this._tmpB.set(0, v, 0.5).unproject(cam).sub(o).normalize();
     return out.copy(o).addScaledVector(dir, o.distanceTo(TREE));
+  }
+
+  // A phone on its side: landscape and under 500 CSS px high (experience.js shortLand).
+  _shortLand(cam = this._camera) {
+    if (!cam || cam.aspect <= 1) return false;
+    return this.uniforms.u_res.value.y / Math.max(this.dpr, 0.5) < 500;
   }
 
   _groundBelow(to, out) {
@@ -818,11 +880,34 @@ export class Fireworks {
     return p[0];
   }
 
+  // [main, second]. The second is now and then the theme's gold accent (fireworkTone.goldShare),
+  // else another theme colour; a main colour that is not white gets the theme's white more often.
   _colors(list) {
     const a = list?.[0] != null ? this._toColor(list[0]) : null;
     const b = list?.[1] != null ? this._toColor(list[1]) : null;
     const main = a || this._pickColor();
-    return [main, b || this._pickColor(main)];
+    if (b) return [main, b];
+    const r = this._rand();
+    const T = this.tone;
+    if (r < T.goldShare) return [main, T.gold];
+    if (T.goldShare > 0 && r < T.goldShare + 0.35) return [main, T.white];
+    return [main, this._pickColor(main)];
+  }
+
+  // A random shell type by TYPE_WEIGHTS, never of the same look as the previous random one.
+  _randomType() {
+    let total = 0;
+    for (const [name, w] of TYPE_WEIGHTS) if (LOOK[name] !== this._lastLook) total += w;
+    let x = this._rand() * total;
+    let t = TYPE_WEIGHTS[0][0];
+    for (const [name, w] of TYPE_WEIGHTS) {
+      if (LOOK[name] === this._lastLook) continue;
+      t = name;
+      x -= w;
+      if (x <= 0) break;
+    }
+    this._lastLook = LOOK[t];
+    return t;
   }
 
   _parseType(type) {
@@ -834,18 +919,8 @@ export class Fireworks {
       t = t.slice(0, m.index);
     }
     if (!FIREWORK_TYPES.includes(t)) {
-      let total = 0;
-      for (const [, w] of TYPE_WEIGHTS) total += w;
-      let x = this._rand() * total;
-      t = TYPE_WEIGHTS[0][0];
-      for (const [name, w] of TYPE_WEIGHTS) {
-        x -= w;
-        if (x <= 0) {
-          t = name;
-          break;
-        }
-      }
-      if (!type && this._rand() < 0.12) crackle = true;
+      t = this._randomType();
+      if (!type && t !== 'crackle' && this._rand() < 0.12) crackle = true;
     }
     return { type: t, crackle };
   }
@@ -954,16 +1029,16 @@ export class Fireworks {
     S.k = k;
     S.gs = gs;
     S.life = T;
-    this._col(S, ROCKET_HEAD, gain);
+    this._col(S, this.tone.rocketHead, gain);
     S.n = 1 + (heavy ? 56 : 40);
     S.trail = heavy ? 0.8 : 0.55;
     S.size = heavy ? 0.06 : 0.046;
     S.flick = 0.55;
-    this._aux(S, ROCKET_DUST, gain, 0.6);
+    this._aux(S, this.tone.rocketDust, gain, 0.6);
     this._emit(S);
     // steady thin tail under the glitter
     S.mode = M_STREAK;
-    this._col(S, ROCKET_DUST, gain * (heavy ? 0.6 : 0.45));
+    this._col(S, this.tone.rocketDust, gain * (heavy ? 0.6 : 0.45));
     S.n = 8;
     S.trail = heavy ? 0.42 : 0.3;
     S.size = heavy ? 0.05 : 0.038;
@@ -1075,6 +1150,18 @@ export class Fireworks {
       case 'crackle':
         life = this._dragonEggs(c);
         break;
+      case 'saturn':
+        life = this._saturn(c);
+        break;
+      case 'senrin':
+        life = this._senrin(c);
+        break;
+      case 'multibreak':
+        life = this._multibreak(c);
+        break;
+      case 'horsetail':
+        life = this._horsetail(c);
+        break;
       default:
         life = this._peony(c);
     }
@@ -1086,6 +1173,7 @@ export class Fireworks {
     return { life };
   }
 
+  // 牡丹: a crisp round ball of stars, hardly any tail (the tailed look is the chrysanthemum's).
   _peony(c) {
     const r = this._rand;
     const n = this._count(150, c);
@@ -1102,9 +1190,9 @@ export class Fireworks {
       this._place(S, c, d, R * k * (1 + 0.03 * this._normal()), k);
       this._col(S, col, c.gain);
       S.life = (1.6 + 0.4 * r()) * Math.pow(c.scale, 0.25);
-      S.n = 5;
-      S.trail = 0.2;
-      S.size = 0.05 * c.sz;
+      S.n = 3;
+      S.trail = 0.07;
+      S.size = 0.056 * c.sz;
       S.gs = 0.6;
       if (change) this._aux(S, col2, c.gain, S.life * (0.42 + 0.12 * r()));
       this._emit(S);
@@ -1121,9 +1209,9 @@ export class Fireworks {
         this._place(S, c, d, R * 0.42 * k * (1 + 0.04 * this._normal()), k);
         this._col(S, col2, c.gain * 0.95);
         S.life = (1.2 + 0.25 * r()) * Math.pow(c.scale, 0.25);
-        S.n = 4;
-        S.trail = 0.15;
-        S.size = 0.045 * c.sz;
+        S.n = 3;
+        S.trail = 0.06;
+        S.size = 0.05 * c.sz;
         S.gs = 0.5;
         this._emit(S);
       }
@@ -1175,15 +1263,16 @@ export class Fireworks {
       speed: 0,
       head: col,
       headGain: 1,
-      residue: isCool(col) ? SILVER_DUST : [2.3, 1.55, 0.72],
+      residue: isCool(col) ? SILVER_DUST : this.tone.residue,
       life: [2.2 * Math.pow(c.scale, 0.25), 2.6 * Math.pow(c.scale, 0.25)],
-      sparks: 22,
-      period: 0.95,
+      sparks: 14,
+      period: 0.8,
       size: 0.05,
       gs: 0.5,
       flick: 0.55,
       droop: 0.3,
-      streak: { n: 8, trail: 0.6, size: 0.032, gain: 0.3 },
+      // 菊: the long continuous tails are what tell it from the peony and the brocade
+      streak: { n: 12, trail: 1.0, size: 0.036, gain: 0.55 },
     };
     let life = 0;
     for (let i = 0; i < n; i++) {
@@ -1207,9 +1296,9 @@ export class Fireworks {
     const cfg = {
       k,
       speed: 0,
-      head: c.explicit ? c.colors[0] : WILLOW_HEAD,
+      head: c.explicit ? c.colors[0] : this.tone.willowHead,
       headGain: 0.85,
-      residue: c.explicit ? c.colors[0] : CHARCOAL,
+      residue: c.explicit ? c.colors[0] : this.tone.willowTrail,
       life: [4.6 * lf, 5.6 * lf],
       sparks: 56,
       period: 3.4,
@@ -1227,7 +1316,7 @@ export class Fireworks {
       cfg.speed = R * k * (1 + 0.05 * this._normal());
       life = Math.max(life, this._glitterStar(c, d, cfg));
     }
-    this._flash(c, GOLD, 0.8);
+    this._flash(c, this.tone.accent, 0.8);
     return life + cfg.period;
   }
 
@@ -1240,9 +1329,9 @@ export class Fireworks {
     const cfg = {
       k,
       speed: 0,
-      head: c.explicit ? c.colors[0] : BROCADE_HEAD,
+      head: c.explicit ? c.colors[0] : this.tone.brocadeHead,
       headGain: 1,
-      residue: c.explicit ? c.colors[0] : [2.4, 1.5, 0.55],
+      residue: c.explicit ? c.colors[0] : this.tone.brocadeTrail,
       life: [3.0 * Math.pow(c.scale, 0.2), 3.5 * Math.pow(c.scale, 0.2)],
       sparks: 28,
       period: 1.5,
@@ -1258,7 +1347,7 @@ export class Fireworks {
       cfg.speed = R * k * (1 + 0.04 * this._normal());
       life = Math.max(life, this._glitterStar(c, d, cfg));
     }
-    this._flash(c, GOLD, 0.9);
+    this._flash(c, this.tone.accent, 0.9);
     return life + cfg.period;
   }
 
@@ -1271,9 +1360,9 @@ export class Fireworks {
     const cfg = {
       k,
       speed: 0,
-      head: c.explicit ? c.colors[0] : [2.6, 1.9, 0.9],
+      head: c.explicit ? c.colors[0] : this.tone.palmHead,
       headGain: 1,
-      residue: c.explicit ? c.colors[0] : [2.35, 1.4, 0.5],
+      residue: c.explicit ? c.colors[0] : this.tone.palmTrail,
       life: [2.4 * Math.pow(c.scale, 0.2), 2.8 * Math.pow(c.scale, 0.2)],
       sparks: 42,
       period: 1.15,
@@ -1292,7 +1381,7 @@ export class Fireworks {
       cfg.speed = R * k * (0.9 + 0.2 * r());
       life = Math.max(life, this._glitterStar(c, d, cfg));
     }
-    this._flash(c, GOLD, 1.1);
+    this._flash(c, this.tone.accent, 1.1);
     return life + cfg.period;
   }
 
@@ -1357,7 +1446,7 @@ export class Fireworks {
     const n = this._count(34, c, 1.1);
     const k = 1.9;
     const R = 4.4 * c.scale;
-    const col = isCool(c.colors[0]) ? SILVER : c.colors[0];
+    const col = isCool(c.colors[0]) ? this.tone.strobe : c.colors[0];
     const q = this._randomQuat();
     const d = this._d;
     const vs = this._u;
@@ -1411,7 +1500,7 @@ export class Fireworks {
     const n = this._count(170, c);
     const k = 3.2;
     const R = 3.7 * c.scale;
-    const col = c.colors[0] && isCool(c.colors[0]) ? c.colors[0] : SILVER;
+    const col = c.colors[0] && isCool(c.colors[0]) ? c.colors[0] : this.tone.strobe;
     const q = this._randomQuat();
     const d = this._d;
     let life = 0;
@@ -1431,8 +1520,226 @@ export class Fireworks {
       life = Math.max(life, S.life);
       if (c.crackle && r() < 0.4) this._crackleFrom(S, c, 1);
     }
-    this._flash(c, SILVER, 0.9);
+    this._flash(c, this.tone.strobe, 0.9);
     return life;
+  }
+
+  // 土星: a small dense ball with a wide tilted ring round it, in the second colour.
+  _saturn(c) {
+    const r = this._rand;
+    const R = 4.3 * c.scale;
+    const k = 2.7;
+    const [col, col2] = c.colors;
+    const d = this._d;
+    let life = 0;
+    const q = this._randomQuat();
+    const n = this._count(110, c);
+    for (let i = 0; i < n; i++) {
+      this._sphereDir(i, n, q, 0.04, d);
+      const S = this._spec(c.t0);
+      this._place(S, c, d, R * 0.46 * k * (1 + 0.03 * this._normal()), k);
+      this._col(S, col, c.gain);
+      S.life = (1.7 + 0.3 * r()) * Math.pow(c.scale, 0.25);
+      S.n = 3;
+      S.trail = 0.07;
+      S.size = 0.05 * c.sz;
+      S.gs = 0.5;
+      this._emit(S);
+      life = Math.max(life, S.life);
+      if (c.crackle && r() < 0.5) this._crackleFrom(S, c);
+    }
+    // the ring: tilted well away from the view, rolled a little, so it reads as a flat ellipse
+    // crossing the ball
+    const view = this._tmpA.set(c.x, c.y, c.z).sub(this._camPos).normalize();
+    const side = this._tmpB.set(-view.z, 0, view.x).normalize();
+    const tilt = 1.15 + 0.25 * r();
+    const nrm = this._w.copy(view).multiplyScalar(Math.cos(tilt)).add(this._p.set(0, Math.sin(tilt), 0));
+    nrm.addScaledVector(side, (r() - 0.5) * 0.7).normalize();
+    const u = this._u.copy(side).addScaledVector(nrm, -side.dot(nrm)).normalize();
+    const w = this._p.copy(nrm).cross(u).normalize();
+    const m = this._count(80, c, 1.1);
+    const ringCol = col2 === col ? this.tone.white : col2;
+    const phase = r() * Math.PI * 2;
+    for (let i = 0; i < m; i++) {
+      const th = phase + (i / m) * Math.PI * 2;
+      d.copy(u).multiplyScalar(Math.cos(th)).addScaledVector(w, Math.sin(th));
+      const S = this._spec(c.t0);
+      this._place(S, c, d, R * 1.12 * k * (1 + 0.012 * this._normal()), k);
+      this._col(S, ringCol, c.gain);
+      S.life = (1.85 + 0.25 * r()) * Math.pow(c.scale, 0.25);
+      S.n = 4;
+      S.trail = 0.14;
+      S.size = 0.05 * c.sz;
+      S.gs = 0.5;
+      this._emit(S);
+      life = Math.max(life, S.life);
+    }
+    this._flash(c, col);
+    return life;
+  }
+
+  // 千轮: the shell breaks into a cluster of small pellets that pop one after another into little
+  // round flowers (with a crackle), filling a patch of sky with blossoms.
+  _senrin(c) {
+    const r = this._rand;
+    const [col, col2] = c.colors;
+    const nb = Math.max(7, Math.round(15 * Math.pow(c.scale, 0.8) * Math.sqrt(c.density)));
+    const per = Math.max(8, Math.round(14 * Math.sqrt(c.density)));
+    const k = 2.2;
+    const R = 4.0 * c.scale;
+    const q = this._randomQuat().clone();
+    const d = this._d;
+    const e = this._u;
+    const p = this._cp;
+    const C = this._C;
+    let life = 0;
+    for (let b = 0; b < nb; b++) {
+      this._sphereDir(b, nb, q, 0.12, d);
+      const tp = 0.38 + (0.85 * (b + r())) / nb;
+      // the pellet: a faint short spark until it pops
+      const S = this._spec(c.t0);
+      this._place(S, c, d, R * k * (0.75 + 0.5 * r()), k);
+      this._col(S, this.tone.rocketDust, c.gain * 0.35);
+      S.life = tp;
+      S.n = 3;
+      S.trail = 0.1;
+      S.size = 0.03 * c.sz;
+      S.gs = 0.5;
+      S.flick = 0.5;
+      this._emit(S);
+      this._posAt(S, tp, p);
+      if (tp < c.crackleAt) c.crackleAt = tp;
+      // the flower
+      const fc = b % 3 === 2 ? col2 : col;
+      const pr = (0.95 + 0.3 * r()) * c.scale;
+      for (let i = 0; i < per; i++) {
+        this._sphereDir(i, per, this._randomQuat(), 0.08, e);
+        const sp = pr * 3.4 * (1 + 0.05 * this._normal());
+        C.px = p.x;
+        C.py = p.y;
+        C.pz = p.z;
+        C.vx = e.x * sp;
+        C.vy = e.y * sp;
+        C.vz = e.z * sp;
+        C.k = 3.4;
+        C.gs = 0.45;
+        C.r = fc[0] * c.gain;
+        C.g = fc[1] * c.gain;
+        C.b = fc[2] * c.gain;
+        C.life = 0.75 + 0.3 * r();
+        C.mode = M_STREAK;
+        C.seed = r();
+        C.n = 3;
+        C.trail = 0.08;
+        C.size = 0.042 * c.sz;
+        C.flick = 0.3;
+        C.x0 = C.x1 = C.x2 = C.x3 = 0;
+        C.t0 = c.t0 + tp;
+        this._emit(C);
+        life = Math.max(life, tp + C.life);
+      }
+      // a small pop of light
+      C.mode = M_FLASH;
+      C.r = (fc[0] * 0.5 + HOT_WHITE[0] * 0.5) * 0.22 * c.gain;
+      C.g = (fc[1] * 0.5 + HOT_WHITE[1] * 0.5) * 0.22 * c.gain;
+      C.b = (fc[2] * 0.5 + HOT_WHITE[2] * 0.5) * 0.22 * c.gain;
+      C.vx = C.vy = C.vz = 0;
+      C.k = 1;
+      C.n = 1;
+      C.trail = 0;
+      C.life = 0.14;
+      C.size = 0.9 * c.scale;
+      C.x0 = 16;
+      C.t0 = c.t0 + tp;
+      this._emit(C);
+    }
+    this._flash(c, col, 0.5);
+    return life;
+  }
+
+  // 子母: a shell of bold stars, each of which blooms again into a small flower of the second
+  // colour about halfway out.
+  _multibreak(c) {
+    const r = this._rand;
+    // few mothers, far apart, so every small flower stands on its own
+    const n = Math.max(7, Math.round(12 * Math.pow(c.scale, 0.8) * Math.sqrt(c.density)));
+    const kids = Math.max(8, Math.round(13 * Math.sqrt(c.density)));
+    const k = 1.9;
+    const R = 4.3 * c.scale;
+    const [col, col2] = c.colors;
+    const kidCol = col2 === col ? this.tone.white : col2;
+    const q = this._randomQuat().clone();
+    const d = this._d;
+    const e = this._w;
+    let life = 0;
+    let firstSplit = Infinity;
+    for (let i = 0; i < n; i++) {
+      this._sphereDir(i, n, q, 0.07, d);
+      const speed = R * k * (1 + 0.05 * this._normal());
+      const lifeI = (2.0 + 0.3 * r()) * Math.pow(c.scale, 0.25);
+      const split = 0.62 + 0.12 * r();
+      firstSplit = Math.min(firstSplit, split);
+      const kick = 2.9 * c.scale;
+      const kq = this._randomQuat();
+      for (let ch = 0; ch < kids; ch++) {
+        const S = this._spec(c.t0);
+        this._place(S, c, d, speed, k);
+        S.mode = M_CROSS;
+        this._col(S, ch === 0 ? col : kidCol, c.gain);
+        S.life = lifeI;
+        S.n = ch === 0 ? 6 : 3;
+        S.trail = ch === 0 ? 0.24 : 0.09;
+        S.size = (ch === 0 ? 0.066 : 0.05) * c.sz;
+        S.gs = 0.6;
+        this._sphereDir(ch, kids, kq, 0.1, e);
+        S.x0 = e.x * kick;
+        S.x1 = e.y * kick;
+        S.x2 = e.z * kick;
+        S.x3 = ch === 0 ? split : -split;
+        this._emit(S);
+      }
+      life = Math.max(life, lifeI);
+    }
+    c.crackleAt = Math.min(c.crackleAt, firstSplit);
+    this._flash(c, col);
+    return life;
+  }
+
+  // 马尾: slow heavy stars thrown up in a narrow fountain that spills over and falls in long
+  // glittering strands, like a horse's tail (马年).
+  _horsetail(c) {
+    const r = this._rand;
+    const n = this._count(44, c);
+    const k = 0.95;
+    const R = 3.3 * c.scale;
+    const d = this._d;
+    const cfg = {
+      k,
+      speed: 0,
+      head: c.explicit ? c.colors[0] : this.tone.palmHead,
+      headGain: 0.9,
+      residue: c.explicit ? c.colors[0] : this.tone.palmTrail,
+      life: [2.6 * Math.pow(c.scale, 0.2), 3.2 * Math.pow(c.scale, 0.2)],
+      sparks: 26,
+      period: 1.3,
+      size: 0.055,
+      gs: 1.25,
+      flick: 0.35,
+      droop: 0.5,
+      streak: { n: 14, trail: 1.25, size: 0.04, gain: 0.55, flick: 0.15 },
+    };
+    // lean the fountain a little sideways
+    const lean = (r() - 0.5) * 0.5;
+    let life = 0;
+    for (let i = 0; i < n; i++) {
+      const az = r() * Math.PI * 2;
+      const el = 0.72 + 0.6 * r();
+      d.set(Math.cos(az) * Math.cos(el) + lean, Math.sin(el), Math.sin(az) * Math.cos(el)).normalize();
+      cfg.speed = R * k * (0.75 + 0.5 * r());
+      life = Math.max(life, this._glitterStar(c, d, cfg));
+    }
+    this._flash(c, this.tone.accent, 0.8);
+    return life + cfg.period;
   }
 
   // Dragon eggs: a slow gold shell whose stars all end in crackle pops.
@@ -1448,7 +1755,7 @@ export class Fireworks {
       this._sphereDir(i, n, q, 0.15, d);
       const S = this._spec(c.t0);
       this._place(S, c, d, R * k * (0.8 + 0.4 * r()), k);
-      this._col(S, CHARCOAL, c.gain * 0.75);
+      this._col(S, this.tone.willowTrail, c.gain * 0.75);
       S.life = 0.8 + 0.3 * r();
       S.n = 4;
       S.trail = 0.22;
@@ -1459,12 +1766,12 @@ export class Fireworks {
       this._crackleFrom(S, c, 3);
       life = Math.max(life, S.life + 0.4);
     }
-    this._flash(c, GOLD, 0.6);
+    this._flash(c, this.tone.accent, 0.6);
     return life;
   }
 
-  // Quick gold glitter ring around a text reveal.
-  _textAccent(c, radius) {
+  // Quick glitter ring around a text reveal, in the text colour.
+  _textAccent(c, radius, col = GOLD) {
     const n = this._count(80, c, 0.6);
     const k = 2.8;
     const q = this._randomQuat();
@@ -1472,9 +1779,9 @@ export class Fireworks {
     const cfg = {
       k,
       speed: 0,
-      head: GOLD,
+      head: col,
       headGain: 0.8,
-      residue: [2.3, 1.5, 0.62],
+      residue: col,
       life: [1.0, 1.4],
       sparks: 10,
       period: 0.45,
@@ -1528,14 +1835,20 @@ export class Fireworks {
       sets.push(g);
       maxStep = Math.max(maxStep, g.step);
     }
+    // The brush 一 is one long sweep, far wider than 三: bring any numeral wider than CD_FIT x the
+    // width of 三 down to that width. Its height shrinks less (fit^CD_FIT_Y), so the stroke keeps a
+    // brush-like body rather than turning into a thin line.
+    const fits = sets.map((g, i) => (i === 0 ? [1, 1] : [Math.min(1, (CD_FIT * sets[0].wPx) / g.wPx), 0]));
+    for (const f of fits) f[1] = Math.pow(f[0], CD_FIT_Y);
     // Same spark count in every numeral, so 一 packs them far tighter than 三. Dim the denser ones
     // only a little (ink area ~ step^2): 一 should read full and a touch brighter, not empty.
-    const dens = sets.map((g) => Math.pow(g.step / maxStep, 0.45));
+    const dens = sets.map((g, i) => Math.pow((g.step * Math.sqrt(fits[i][0] * fits[i][1])) / maxStep, 0.45));
     const r = this._rand;
     const band = Math.max(8, Math.round(Math.sqrt(n) * 0.8));
-    const local = sets.map((g) => {
+    const local = sets.map((g, si) => {
+      const [fx, fy] = fits[si];
       const pts = [];
-      for (let i = 0; i < g.pts.length; i += 2) pts.push([(g.pts[i] - g.cx) / H, -(g.pts[i + 1] - g.cy) / H, g.edge(g.pts[i], g.pts[i + 1])]);
+      for (let i = 0; i < g.pts.length; i += 2) pts.push([((g.pts[i] - g.cx) / H) * fx, (-(g.pts[i + 1] - g.cy) / H) * fy, g.edge(g.pts[i], g.pts[i + 1])]);
       // exactly n points: drop at random, or repeat with a little jitter
       for (let i = pts.length - 1; i > 0; i--) {
         const j = Math.floor(r() * (i + 1));
@@ -1543,7 +1856,7 @@ export class Fireworks {
       }
       pts.length = Math.min(pts.length, n);
       const m = pts.length;
-      const jit = (g.step / H) * 0.35;
+      const jit = (g.step / H) * 0.35 * Math.sqrt(fx * fy);
       while (pts.length < n) {
         const q = pts[Math.floor(r() * m)];
         pts.push([q[0] + (r() - 0.5) * jit, q[1] + (r() - 0.5) * jit, q[2]]);
@@ -1669,9 +1982,10 @@ export class Fireworks {
       this._cdBurst = true;
       const delay = COUNTDOWN_BURST - t;
       const pos = U.u_centre.value.clone();
-      const c = this._ctx(pos, this.now + delay, Math.max(0.6, scale / 3.2), [GOLD, HOT_WHITE], 0.6, false, null, 0.6);
-      this._textAccent(c, scale * 0.85);
-      this._flash(c, GOLD, 1.2);
+      const col = this._cdCol || this.textColors[0];
+      const c = this._ctx(pos, this.now + delay, Math.max(0.6, scale / 3.2), [col, HOT_WHITE], 0.6, false, null, 0.6);
+      this._textAccent(c, scale * 0.85, col);
+      this._flash(c, col, 1.2);
       this._flush();
       this._fire('burst', { position: pos, type: 'countdown', scale: 1, delay, distance: D, ambient: false });
     }

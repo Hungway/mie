@@ -9,6 +9,14 @@
 // lanTop / lanBot: silk colour at the top and bottom of each lantern colour group
 //   0 橘 orange, 1 藕粉 pink, 2 黄绿 lime, 3 米白 cream, 4 月白 blue, 5 琥珀 amber
 // (other themes reuse the six groups with their own colours).
+//
+// Fireworks and sky text (fireworks.js; a theme without them falls back to the gilded set):
+//   fireworks     star colours of the shells, most used first (main hue and white up front;
+//                 the show picks them by index, so keep seven)
+//   fireworkTone  colours of the shells that have their own look (willow, brocade, palm, glitter
+//                 residue, rockets, the strobe), the white partner, the gold accent and how often
+//                 a shell gets that gold accent (goldShare, 0..1)
+//   textColors    [main, highlight] of the 三·二·一 countdown and the 新春快乐 text firework
 
 export const THEMES = {
   gilded: {
@@ -46,6 +54,36 @@ export const THEMES = {
     horizonGlow: [0.007, 0.0045, 0.003],
     band: [0.006, 0.0058, 0.012],
     ui: '#f2d29b',
+    // champagne gold, warm white, silver, soft amber, then pastel lantern hues (gold is the theme)
+    fireworks: [
+      [2.3, 1.62, 0.8],
+      [2.25, 1.98, 1.62],
+      [1.8, 1.9, 2.15],
+      [2.45, 1.22, 0.42],
+      [1.05, 2.05, 1.5],
+      [2.4, 1.3, 0.86],
+      [1.1, 1.62, 2.45],
+    ],
+    fireworkTone: {
+      willowHead: [2.2, 1.28, 0.44],
+      willowTrail: [2.05, 1.02, 0.3],
+      brocadeHead: [2.5, 1.85, 0.95],
+      brocadeTrail: [2.4, 1.5, 0.55],
+      palmHead: [2.6, 1.9, 0.9],
+      palmTrail: [2.35, 1.4, 0.5],
+      residue: [2.3, 1.55, 0.72],
+      rocketHead: [2.4, 1.75, 1.0],
+      rocketDust: [2.2, 1.3, 0.5],
+      strobe: [1.95, 2.05, 2.35],
+      white: [2.4, 2.25, 2.0],
+      gold: [2.3, 1.52, 0.66],
+      accent: [2.3, 1.52, 0.66],
+      goldShare: 0,
+    },
+    textColors: [
+      [2.35, 1.6, 0.74],
+      [2.3, 2.02, 1.6],
+    ],
   },
   rouge: {
     id: 'rouge',
@@ -82,6 +120,36 @@ export const THEMES = {
     horizonGlow: [0.008, 0.0035, 0.0045],
     band: [0.007, 0.005, 0.011],
     ui: '#f3c2cc',
+    // rose and pearl white first, then blush, plum rose, pale pink, silver and coral rose
+    fireworks: [
+      [2.5, 0.8, 1.25],
+      [2.35, 2.08, 2.05],
+      [2.45, 1.1, 1.5],
+      [2.25, 0.62, 1.05],
+      [2.3, 1.75, 1.88],
+      [2.05, 1.95, 2.3],
+      [2.42, 1.22, 1.08],
+    ],
+    fireworkTone: {
+      willowHead: [2.35, 1.1, 1.35],
+      willowTrail: [1.95, 0.95, 1.08],
+      brocadeHead: [2.5, 2.0, 2.0],
+      brocadeTrail: [2.35, 1.45, 1.62],
+      palmHead: [2.5, 1.3, 1.55],
+      palmTrail: [2.3, 1.15, 1.32],
+      residue: [2.3, 1.55, 1.65],
+      rocketHead: [2.4, 1.9, 1.82],
+      rocketDust: [2.1, 1.3, 1.25],
+      strobe: [2.4, 2.12, 2.22],
+      white: [2.4, 2.2, 2.2],
+      gold: [2.3, 1.55, 0.75],
+      accent: [2.4, 1.45, 1.62],
+      goldShare: 0.1,
+    },
+    textColors: [
+      [2.5, 0.86, 1.3],
+      [2.45, 1.58, 1.78],
+    ],
   },
   celadon: {
     id: 'celadon',
@@ -118,6 +186,36 @@ export const THEMES = {
     horizonGlow: [0.004, 0.006, 0.006],
     band: [0.005, 0.007, 0.011],
     ui: '#d9ece4',
+    // jade and moon white first, then aqua, pale jade, silver, teal and sky
+    fireworks: [
+      [0.85, 2.35, 1.6],
+      [2.15, 2.35, 2.45],
+      [0.8, 1.95, 2.45],
+      [1.8, 2.42, 2.1],
+      [2.25, 2.3, 2.4],
+      [0.7, 2.15, 1.8],
+      [1.5, 1.9, 2.5],
+    ],
+    fireworkTone: {
+      willowHead: [1.3, 2.35, 1.9],
+      willowTrail: [1.0, 1.6, 1.4],
+      brocadeHead: [2.2, 2.45, 2.4],
+      brocadeTrail: [1.5, 2.1, 1.9],
+      palmHead: [1.4, 2.45, 2.05],
+      palmTrail: [1.2, 1.9, 1.65],
+      residue: [1.6, 2.15, 2.0],
+      rocketHead: [2.1, 2.3, 2.2],
+      rocketDust: [1.4, 1.9, 1.7],
+      strobe: [2.1, 2.35, 2.45],
+      white: [2.2, 2.35, 2.45],
+      gold: [2.2, 1.75, 0.9],
+      accent: [1.6, 2.35, 2.05],
+      goldShare: 0.08,
+    },
+    textColors: [
+      [0.98, 2.4, 1.85],
+      [1.75, 2.45, 2.25],
+    ],
   },
   // 紫气东来: amethyst foliage on rose-champagne branches under a violet night (gold looked harsh
   // beside the purple), lanterns in lilac, peach rose, champagne and moon white.
@@ -156,15 +254,36 @@ export const THEMES = {
     horizonGlow: [0.0085, 0.0042, 0.0098],
     band: [0.0085, 0.0055, 0.0155],
     ui: '#e2d0f6',
-    // fireworks: rose champagne and warm white, joined by lilac, orchid and periwinkle
+    // fireworks: lilac and moon white first, then orchid, periwinkle, pale lilac, rose champagne
+    // and violet
     fireworks: [
-      [2.3, 1.72, 1.5],
-      [2.25, 1.98, 1.85],
-      [1.85, 1.85, 2.35],
-      [1.7, 0.95, 2.45],
-      [2.35, 1.1, 1.8],
+      [1.55, 0.75, 2.5],
+      [2.25, 2.1, 2.4],
+      [2.3, 0.9, 1.95],
       [1.25, 1.3, 2.45],
-      [2.4, 1.45, 1.25],
+      [2.0, 1.65, 2.45],
+      [2.3, 1.72, 1.6],
+      [1.2, 0.6, 2.5],
+    ],
+    fireworkTone: {
+      willowHead: [1.75, 1.15, 2.45],
+      willowTrail: [1.3, 0.85, 1.9],
+      brocadeHead: [2.35, 2.1, 2.5],
+      brocadeTrail: [1.85, 1.35, 2.35],
+      palmHead: [1.95, 1.35, 2.5],
+      palmTrail: [1.5, 1.0, 2.2],
+      residue: [1.9, 1.6, 2.35],
+      rocketHead: [2.3, 2.0, 2.4],
+      rocketDust: [1.7, 1.2, 2.0],
+      strobe: [2.2, 2.15, 2.5],
+      white: [2.3, 2.2, 2.45],
+      gold: [2.3, 1.75, 1.0],
+      accent: [1.95, 1.45, 2.45],
+      goldShare: 0.08,
+    },
+    textColors: [
+      [1.72, 0.95, 2.55],
+      [2.15, 1.75, 2.55],
     ],
   },
 };

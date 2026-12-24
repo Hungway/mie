@@ -41,28 +41,31 @@ const TAU = Math.PI * 2;
 
 // ---------------------------------------------------------------- colours per theme
 // Linear HDR, like themes.js (keys are its theme ids). Each animal: body, rim (the lit outline),
-// hair (mane, tail, beard), accent (horns, hooves). Chosen to sit with each theme's tree:
+// hair (mane, tail, beard), accent (hooves), horn (the goat's horns; the horse has none, its
+// entry is unused). Chosen to sit with each theme's tree:
 //   鎏金灯火 champagne-gold horse, moon-silver goat with gold horns (the original pairing)
-//   胭脂梅影 rose-gold horse with a blush mane, pearl goat with rose-gold horns
-//   月白青瓷 pale jade-silver horse with a moon-white mane, moon-white goat with pale gold horns
+//   胭脂梅影 rose-gold horse with a blush mane, pearl goat with rose-pink horns
+//   月白青瓷 pale jade-silver horse with a moon-white mane, moon-white goat with jade horns
 //   紫气东来 champagne-silver / moonlight-white horse with a lavender mane, moon-white goat with
-//            champagne-silver horns (no strong gold, to match the theme's silver turn)
+//            lilac horns
+// The horns take the theme's main hue, a shade deeper than its fireworks, so they still stand
+// out against the pale goat.
 const ANIMAL_COLORS = {
   gilded: {
-    horse: [[1.95, 1.38, 0.68], [2.45, 2.0, 1.35], [2.5, 2.08, 1.45], [2.6, 2.3, 1.8]],
-    goat: [[2.15, 2.2, 2.35], [2.35, 2.4, 2.5], [2.45, 2.5, 2.6], [1.95, 1.32, 0.56]],
+    horse: [[1.95, 1.38, 0.68], [2.45, 2.0, 1.35], [2.5, 2.08, 1.45], [2.6, 2.3, 1.8], [2.6, 2.3, 1.8]],
+    goat: [[2.15, 2.2, 2.35], [2.35, 2.4, 2.5], [2.45, 2.5, 2.6], [1.95, 1.32, 0.56], [1.95, 1.32, 0.56]],
   },
   rouge: {
-    horse: [[2.0, 1.25, 0.95], [2.45, 1.92, 1.72], [2.4, 1.42, 1.6], [2.5, 2.1, 1.9]],
-    goat: [[2.25, 2.05, 2.15], [2.45, 2.3, 2.35], [2.5, 2.35, 2.42], [2.0, 1.2, 0.8]],
+    horse: [[2.0, 1.25, 0.95], [2.45, 1.92, 1.72], [2.4, 1.42, 1.6], [2.5, 2.1, 1.9], [2.5, 2.1, 1.9]],
+    goat: [[2.25, 2.05, 2.15], [2.45, 2.3, 2.35], [2.5, 2.35, 2.42], [2.0, 1.2, 0.8], [2.3, 0.95, 1.2]],
   },
   celadon: {
-    horse: [[1.5, 1.85, 1.72], [2.15, 2.4, 2.32], [2.3, 2.45, 2.45], [2.1, 1.9, 1.4]],
-    goat: [[2.2, 2.3, 2.35], [2.4, 2.5, 2.5], [2.5, 2.55, 2.6], [1.9, 1.65, 1.05]],
+    horse: [[1.5, 1.85, 1.72], [2.15, 2.4, 2.32], [2.3, 2.45, 2.45], [2.1, 1.9, 1.4], [2.1, 1.9, 1.4]],
+    goat: [[2.2, 2.3, 2.35], [2.4, 2.5, 2.5], [2.5, 2.55, 2.6], [1.9, 1.65, 1.05], [0.95, 2.05, 1.55]],
   },
   violet: {
-    horse: [[1.85, 1.72, 2.2], [2.35, 2.3, 2.55], [1.85, 1.5, 2.5], [2.3, 2.2, 2.4]],
-    goat: [[2.2, 2.15, 2.45], [2.4, 2.35, 2.6], [2.5, 2.45, 2.65], [2.1, 1.95, 1.75]],
+    horse: [[1.85, 1.72, 2.2], [2.35, 2.3, 2.55], [1.85, 1.5, 2.5], [2.3, 2.2, 2.4], [2.3, 2.2, 2.4]],
+    goat: [[2.2, 2.15, 2.45], [2.4, 2.35, 2.6], [2.5, 2.45, 2.65], [2.1, 1.95, 1.75], [1.6, 0.95, 2.45]],
   },
 };
 const SPARK_WHITE = [2.5, 2.4, 2.2];
@@ -676,7 +679,7 @@ function buildGoat(density, seed) {
   bodyShape(B, rig, GOAT_BODY, body, { fill: Math.round(950 * density), rim: Math.round(380 * Math.sqrt(density)), halfW, size: [0.016, 0.026], gain: [0.26, 0.46], rimGain: 1.2 });
   line(B, rig, [[0.2, 0.98], [0.28, 0.9], [0.35, 0.8], [0.37, 0.72]], body, Math.round(26 * density), 0.5, 0.017);
   line(B, rig, [[-0.28, 0.96], [-0.34, 0.86], [-0.33, 0.74], [-0.28, 0.64]], body, Math.round(26 * density), 0.45, 0.017);
-  // horns: back-curving, gold, the near one bright
+  // horns: back-curving, in the theme's horn colour, the near one bright
   for (const [z, g, dx] of [[0.05, 1.0, 0], [-0.05, 0.55, -0.025]]) {
     const pts = GOAT_HORN.map(([x, y]) => [x + dx, y]);
     tube(B, pts, [0.036, 0.033, 0.028, 0.023, 0.018, 0.012, 0.005], [3, 3, 3, 3, 3, 3], 3, z, Math.round(130 * density), { role: ROLE.horn, gain: g * 1.25, size: [0.016, 0.024] });
@@ -870,7 +873,7 @@ export class Animals {
     const shared = { u_time: u.u_time, u_pixelScale: u.u_pixelScale, u_sizeBoost: u.u_sizeBoost };
     // colours follow the theme (ANIMAL_COLORS), eased like the tree's own palette
     const vecs = (n) => Array.from({ length: n }, () => new THREE.Vector3());
-    this.colors = { horse: vecs(4), goat: vecs(4), dust: vecs(4) };
+    this.colors = { horse: vecs(5), goat: vecs(5), dust: vecs(4) };
     this._themeId = null;
     this._setColors(exp.themeId, 1);
     this.horse = new Animal(buildHorse(density, 11), shared, this.colors.horse, [-1.7, 2.6]);
@@ -937,9 +940,9 @@ export class Animals {
   _setColors(id, k) {
     const set = ANIMAL_COLORS[id] || ANIMAL_COLORS.gilded;
     const C = this.colors;
-    for (let i = 0; i < 4; i++) {
-      C.horse[i].lerp(this._t2v.set(...set.horse[i]), k);
-      C.goat[i].lerp(this._t2v.set(...set.goat[i]), k);
+    for (let i = 0; i < 5; i++) {
+      C.horse[i].lerp(this._t2v.set(...(set.horse[i] || set.horse[3])), k);
+      C.goat[i].lerp(this._t2v.set(...(set.goat[i] || set.goat[3])), k);
     }
     C.dust[0].copy(C.horse[2]);
     C.dust[1].copy(C.goat[0]);
@@ -1152,7 +1155,8 @@ export class Animals {
     for (let i = 0; i < 14; i++) {
       E.copy(base).addScaledVector(T.up, T.height * f);
       head.copy(E).y += 1.62 * sc1;
-      if (head.project(cam).y < 0.94) break;
+      // phones on their side keep 6% of the height clear above the horns (fireworks.js LAND_HEAD)
+      if (head.project(cam).y < (this.exp.shortLand ? 0.85 : 0.94)) break;
       f = Math.max(0.15, f - 0.045);
       sc1 = Math.max(want * 0.72, sc1 * 0.96);
     }

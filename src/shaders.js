@@ -650,15 +650,20 @@ void main() {
   vec3 bl = transpose(u_bandFrame) * ld;
   float v = asin(clamp(bl.z, -1.0, 1.0));
   float u = atan(bl.y, bl.x);
-  float wob = 1.0 + 0.25 * sin(u * 3.1 + 0.4) + 0.15 * sin(u * 7.3);
+  // atan() jumps from +pi to -pi at the anticentre, which stands nearly overhead that night: every
+  // term must agree on both sides of it, or the zenith shows a hard seam. So the width wobble uses
+  // whole frequencies of u, and the noise is sampled on the band's circle (bl.xy is cos/sin of u)
+  // rather than on u itself; arc length along the band matches u, so the look is the same.
+  float wob = 1.0 + 0.25 * sin(u * 3.0 + 0.4) + 0.15 * sin(u * 7.0);
   float vw = v / wob;
   float glow = exp(-vw * vw / (2.0 * 0.045 * 0.045)) + 0.3 * exp(-vw * vw / (2.0 * 0.11 * 0.11));
-  float cloud = fbm(vec3(u * 9.0, v * 22.0, 3.0));
-  float grain = fbm(vec3(u * 30.0, v * 60.0, 7.0));
+  vec2 ring = bl.xy / max(length(bl.xy), 1e-4);
+  float cloud = fbm(vec3(ring * 9.0, v * 22.0 + 3.0));
+  float grain = fbm(vec3(ring * 30.0, v * 60.0 + 7.0));
   float lc = 0.012 * sin(u * 2.3 + 0.7) + 0.006 * sin(u * 5.1);
   float lw = 0.015 + 0.006 * sin(u * 3.7 + 1.3);
   float ls = 0.55 + 0.45 * sin(u * 1.9 + 2.1);
-  float lane = exp(-pow((v - lc) / lw, 2.0)) * ls * smoothstep(0.35, 0.6, fbm(vec3(u * 14.0, v * 30.0, 1.0)) + 0.25);
+  float lane = exp(-pow((v - lc) / lw, 2.0)) * ls * smoothstep(0.35, 0.6, fbm(vec3(ring * 14.0, v * 30.0 + 1.0)) + 0.25);
   lane *= 1.0 - smoothstep(1.2, 1.9, abs(u));
   float rich = 0.45 + 0.55 * (0.5 + 0.5 * cos(u));
   float mw = glow * (0.25 + 1.5 * cloud * cloud) * (0.75 + 0.5 * grain) * (1.0 - 0.8 * lane) * rich;
