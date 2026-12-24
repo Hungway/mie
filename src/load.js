@@ -11,11 +11,15 @@ let moreFonts = null;
 export function loadMoreFonts() {
   if (moreFonts) return moreFonts;
   moreFonts = new Promise((resolve) => {
-    const link = document.createElement('link');
-    link.rel = 'stylesheet';
-    link.href = new URL('../fonts/fonts-more.css', import.meta.url).href;
-    link.onload = link.onerror = () => resolve();
-    document.head.appendChild(link);
+    try {
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = new URL('../fonts/fonts-more.css', import.meta.url).href;
+      link.onload = link.onerror = () => resolve();
+      (document.head || document.documentElement).appendChild(link);
+    } catch {
+      resolve(); // no place for the sheet: the intro's own subsets are already in
+    }
   });
   return moreFonts;
 }
@@ -23,8 +27,16 @@ export function loadMoreFonts() {
 // Resolves when `text` can be drawn in `font` (a CSS font shorthand), or after `ms` at the latest,
 // so a title or letter is never held back for long by a slow or failing font.
 export function fontReady(font, text, ms = 5000) {
-  if (!document.fonts?.load) return Promise.resolve();
-  const ready = loadMoreFonts().then(() => document.fonts.load(font, text)).catch(() => {});
+  let load = null;
+  try {
+    load = document.fonts?.load;
+  } catch {
+    /* fonts API locked down */
+  }
+  if (!load) return Promise.resolve();
+  const ready = loadMoreFonts()
+    .then(() => document.fonts.load(font, text))
+    .catch(() => {});
   return Promise.race([ready, wait(ms)]);
 }
 
@@ -37,23 +49,45 @@ let registered = false;
 export function registerWorker(after = Promise.resolve()) {
   if (registered) return;
   registered = true;
-  const sw = navigator.serviceWorker;
+  // In some in-app webviews (WeChat's XWeb among them) even reading navigator.serviceWorker
+  // throws, or the worker API is there and refuses to work: the page must simply load from the
+  // network then, so every step of this is optional and silent.
+  let sw = null;
+  try {
+    sw = navigator.serviceWorker;
+  } catch {
+    /* no worker API reachable: network loading, as on a browser without service workers */
+  }
   if (!sw || !window.isSecureContext) return;
   const local = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
   if (params.has('nosw') || (local && !params.has('sw'))) {
-    sw.getRegistrations?.()
-      .then((list) => list.forEach((r) => r.unregister()))
-      .catch(() => {});
-    window.caches
-      ?.keys()
-      .then((keys) => keys.filter((k) => k.startsWith('glt-')).forEach((k) => caches.delete(k)))
-      .catch(() => {});
+    try {
+      sw.getRegistrations?.()
+        .then((list) => list.forEach((r) => r.unregister()))
+        .catch(() => {});
+    } catch {
+      /* nothing registered, or the API refuses */
+    }
+    try {
+      window.caches
+        ?.keys()
+        .then((keys) => keys.filter((k) => k.startsWith('glt-')).forEach((k) => caches.delete(k)))
+        .catch(() => {});
+    } catch {
+      /* no cache storage */
+    }
     return;
   }
   const build = document.querySelector('meta[name="glt-build"]')?.content || 'dev';
   // A worker of this page's build that waits behind an older one (the same tab was reloaded
   // after a deploy): let it take over, so this page and the next come from the new cache.
-  const nudge = (w) => w && w.postMessage({ type: 'glt-activate', build });
+  const nudge = (w) => {
+    try {
+      w && w.postMessage({ type: 'glt-activate', build });
+    } catch {
+      /* a worker that refuses the message changes nothing for this page */
+    }
+  };
   after
     .then(() => sw.register(new URL('../sw.js', import.meta.url).href))
     .then((reg) => {

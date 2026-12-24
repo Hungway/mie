@@ -22,8 +22,19 @@
   }
 
   // ---------- the browser
+  // Every probe below can throw in a locked-down webview (a getter that refuses, a missing API).
+  // One safe wrapper per probe, so a throw costs one line of the readout, never the readout.
+  function probe(fn, fallback) {
+    try {
+      return fn();
+    } catch (e) {
+      return (fallback === undefined ? 'threw: ' : fallback) + e;
+    }
+  }
   function browserInfo() {
-    var ua = navigator.userAgent;
+    var ua = probe(function () {
+      return navigator.userAgent || '';
+    }, '');
     var m = function (re) {
       var r = re.exec(ua);
       return r ? r[1] : '';
@@ -49,22 +60,37 @@
           })
           .join(' · '),
       ]);
-    rows.push(['screen', screen.width + '×' + screen.height + ' @' + (window.devicePixelRatio || 1) + ' · view ' + innerWidth + '×' + innerHeight]);
-    var build = document.querySelector('meta[name="glt-build"]');
-    rows.push(['build', (build && build.content) || '?']);
-    var sw = navigator.serviceWorker;
-    rows.push(['service worker', sw ? (sw.controller ? 'controls this page' : 'not controlling') : 'none']);
+    rows.push([
+      'screen',
+      probe(function () {
+        return screen.width + '×' + screen.height + ' @' + (window.devicePixelRatio || 1) + ' · view ' + innerWidth + '×' + innerHeight;
+      }),
+    ]);
+    rows.push([
+      'build',
+      probe(function () {
+        var build = document.querySelector('meta[name="glt-build"]');
+        return (build && build.content) || '?';
+      }),
+    ]);
+    rows.push([
+      'service worker',
+      probe(function () {
+        var sw = navigator.serviceWorker;
+        return sw ? (sw.controller ? 'controls this page' : 'not controlling') : 'none';
+      }),
+    ]);
     // the syntax and features the page needs (three r188 and the page's own modules)
     var feats = [
-      ['module', 'noModule' in document.createElement('script')],
+      ['module', probe(function () { return 'noModule' in document.createElement('script'); }, 'unknown')],
       // (no longer needed: the page imports three by its path, and three's static blocks are
       // lowered by tools/minify-three.mjs; shown because a page built before that needed them)
-      ['importmap', window.HTMLScriptElement && HTMLScriptElement.supports ? HTMLScriptElement.supports('importmap') : 'unknown'],
-      ['?. ??', canParse('var a = null; a?.b ?? 1;')],
-      ['||=', canParse('var a; a ||= 1;')],
-      ['#private', canParse('class A { #x = 1; m() { return this.#x; } }')],
-      ['static{}', canParse('class A { static { this.x = 1; } }')],
-      ['WebGL2RenderingContext', !!window.WebGL2RenderingContext],
+      ['importmap', probe(function () { return window.HTMLScriptElement && HTMLScriptElement.supports ? HTMLScriptElement.supports('importmap') : 'unknown'; }, 'unknown')],
+      ['?. ??', probe(function () { return canParse('var a = null; a?.b ?? 1;'); }, 'unknown')],
+      ['||=', probe(function () { return canParse('var a; a ||= 1;'); }, 'unknown')],
+      ['#private', probe(function () { return canParse('class A { #x = 1; m() { return this.#x; } }'); }, 'unknown')],
+      ['static{}', probe(function () { return canParse('class A { static { this.x = 1; } }'); }, 'unknown')],
+      ['WebGL2RenderingContext', probe(function () { return !!window.WebGL2RenderingContext; }, 'unknown')],
     ];
     rows.push([
       'features',
@@ -80,82 +106,109 @@
     var rows = [];
     var made = {};
     ['webgl2', 'webgl'].forEach(function (kind) {
-      var cv = document.createElement('canvas');
-      var why = '';
-      cv.addEventListener('webglcontextcreationerror', function (e) {
-        why = e.statusMessage || '';
-      });
-      var gl = null;
+      var label = kind === 'webgl2' ? 'WebGL2' : 'WebGL1';
       try {
-        gl = cv.getContext(kind, { failIfMajorPerformanceCaveat: false }) || (kind === 'webgl' ? cv.getContext('experimental-webgl') : null);
+        var cv = document.createElement('canvas');
+        var why = '';
+        cv.addEventListener('webglcontextcreationerror', function (e) {
+          why = e.statusMessage || '';
+        });
+        var gl = null;
+        try {
+          gl = cv.getContext(kind, { failIfMajorPerformanceCaveat: false }) || (kind === 'webgl' ? cv.getContext('experimental-webgl') : null);
+        } catch (e) {
+          why = String(e);
+        }
+        made[kind] = gl;
+        rows.push([label, gl ? '✓ created' : '✗ failed' + (why ? ': ' + why : '')]);
       } catch (e) {
-        why = String(e);
+        rows.push([label, 'probe threw: ' + e]);
       }
-      made[kind] = gl;
-      rows.push([kind === 'webgl2' ? 'WebGL2' : 'WebGL1', gl ? '✓ created' : '✗ failed' + (why ? ': ' + why : '')]);
     });
     var gl = made.webgl2 || made.webgl;
     if (gl) {
-      var dbg = gl.getExtension('WEBGL_debug_renderer_info');
-      rows.push(['UNMASKED_VENDOR', dbg ? gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL) : '(no debug_renderer_info) ' + gl.getParameter(gl.VENDOR)]);
-      rows.push(['UNMASKED_RENDERER', dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)]);
-      rows.push(['VERSION', gl.getParameter(gl.VERSION) + ' · ' + gl.getParameter(gl.SHADING_LANGUAGE_VERSION)]);
-      var names = [
-        'MAX_VARYING_VECTORS',
-        'MAX_VERTEX_UNIFORM_VECTORS',
-        'MAX_FRAGMENT_UNIFORM_VECTORS',
-        'MAX_VERTEX_ATTRIBS',
-        'MAX_TEXTURE_SIZE',
-        'MAX_VERTEX_TEXTURE_IMAGE_UNITS',
-        'MAX_TEXTURE_IMAGE_UNITS',
-        'MAX_RENDERBUFFER_SIZE',
-      ];
-      if (made.webgl2) names.push('MAX_SAMPLES', 'MAX_DRAW_BUFFERS');
-      var lim = names.map(function (n) {
-        return n + ' ' + gl.getParameter(gl[n]);
-      });
-      var vp = gl.getParameter(gl.MAX_VIEWPORT_DIMS);
-      if (vp) lim.push('MAX_VIEWPORT_DIMS ' + vp[0] + '×' + vp[1]);
-      rows.push(['limits', lim]);
-      var hp = gl.getShaderPrecisionFormat(gl.FRAGMENT_SHADER, gl.HIGH_FLOAT);
-      var hv = gl.getShaderPrecisionFormat(gl.VERTEX_SHADER, gl.HIGH_FLOAT);
-      rows.push([
-        'highp float',
-        'fragment ' + (hp && hp.precision ? 'range ' + hp.rangeMin + '/' + hp.rangeMax + ', precision ' + hp.precision : '✗ none') + ' · vertex precision ' + (hv ? hv.precision : '?'),
-      ]);
-      var g2 = made.webgl2;
-      var want = ['EXT_color_buffer_float', 'EXT_color_buffer_half_float', 'OES_texture_float_linear', 'EXT_float_blend', 'KHR_parallel_shader_compile', 'WEBGL_multisampled_render_to_texture'];
-      var have = (g2 || gl).getSupportedExtensions() || [];
-      rows.push([
-        'extensions' + (g2 ? ' (WebGL2)' : ''),
-        want
-          .map(function (e) {
-            return (have.indexOf(e) >= 0 ? '✓ ' : '✗ ') + e;
-          })
-          .concat([have.length + ' in all']),
-      ]);
-      if (g2) rows.push(['RGBA16F target', halfFloatTarget(g2) ? '✓ complete' : '✗ incomplete']);
+      try {
+        var dbg = gl.getExtension('WEBGL_debug_renderer_info');
+        rows.push(['UNMASKED_VENDOR', dbg ? gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL) : '(no debug_renderer_info) ' + gl.getParameter(gl.VENDOR)]);
+        rows.push(['UNMASKED_RENDERER', dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)]);
+        rows.push(['VERSION', gl.getParameter(gl.VERSION) + ' · ' + gl.getParameter(gl.SHADING_LANGUAGE_VERSION)]);
+      } catch (e) {
+        rows.push(['GPU', 'query threw: ' + e]);
+      }
+      try {
+        var names = [
+          'MAX_VARYING_VECTORS',
+          'MAX_VERTEX_UNIFORM_VECTORS',
+          'MAX_FRAGMENT_UNIFORM_VECTORS',
+          'MAX_VERTEX_ATTRIBS',
+          'MAX_TEXTURE_SIZE',
+          'MAX_VERTEX_TEXTURE_IMAGE_UNITS',
+          'MAX_TEXTURE_IMAGE_UNITS',
+          'MAX_RENDERBUFFER_SIZE',
+        ];
+        if (made.webgl2) names.push('MAX_SAMPLES', 'MAX_DRAW_BUFFERS');
+        var lim = names.map(function (n) {
+          return n + ' ' + gl.getParameter(gl[n]);
+        });
+        var vp = gl.getParameter(gl.MAX_VIEWPORT_DIMS);
+        if (vp) lim.push('MAX_VIEWPORT_DIMS ' + vp[0] + '×' + vp[1]);
+        rows.push(['limits', lim]);
+      } catch (e) {
+        rows.push(['limits', 'query threw: ' + e]);
+      }
+      try {
+        var hp = gl.getShaderPrecisionFormat(gl.FRAGMENT_SHADER, gl.HIGH_FLOAT);
+        var hv = gl.getShaderPrecisionFormat(gl.VERTEX_SHADER, gl.HIGH_FLOAT);
+        rows.push([
+          'highp float',
+          'fragment ' + (hp && hp.precision ? 'range ' + hp.rangeMin + '/' + hp.rangeMax + ', precision ' + hp.precision : '✗ none') + ' · vertex precision ' + (hv ? hv.precision : '?'),
+        ]);
+      } catch (e) {
+        rows.push(['highp float', 'query threw: ' + e]);
+      }
+      try {
+        var g2 = made.webgl2;
+        var want = ['EXT_color_buffer_float', 'EXT_color_buffer_half_float', 'OES_texture_float_linear', 'EXT_float_blend', 'KHR_parallel_shader_compile', 'WEBGL_multisampled_render_to_texture'];
+        var have = (g2 || gl).getSupportedExtensions() || [];
+        rows.push([
+          'extensions' + (g2 ? ' (WebGL2)' : ''),
+          want
+            .map(function (e) {
+              return (have.indexOf(e) >= 0 ? '✓ ' : '✗ ') + e;
+            })
+            .concat([have.length + ' in all']),
+        ]);
+        if (g2) rows.push(['RGBA16F target', halfFloatTarget(g2) ? '✓ complete' : '✗ incomplete']);
+      } catch (e) {
+        rows.push(['extensions', 'query threw: ' + e]);
+      }
     }
     ['webgl2', 'webgl'].forEach(function (k) {
-      var lose = made[k] && made[k].getExtension('WEBGL_lose_context');
-      if (lose) lose.loseContext();
+      try {
+        var lose = made[k] && made[k].getExtension('WEBGL_lose_context');
+        if (lose) lose.loseContext();
+      } catch (e) {}
     });
     return rows;
   }
   function halfFloatTarget(gl) {
-    if (!gl.getExtension('EXT_color_buffer_float') && !gl.getExtension('EXT_color_buffer_half_float')) return false;
-    var tex = gl.createTexture();
-    var fb = gl.createFramebuffer();
-    if (!tex || !fb) return false;
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, 4, 4, 0, gl.RGBA, gl.HALF_FLOAT, null);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
-    var ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    gl.deleteFramebuffer(fb);
-    gl.deleteTexture(tex);
-    return ok;
+    try {
+      if (!gl.getExtension('EXT_color_buffer_float') && !gl.getExtension('EXT_color_buffer_half_float')) return false;
+      var tex = gl.createTexture();
+      var fb = gl.createFramebuffer();
+      if (!tex || !fb) return false;
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, 4, 4, 0, gl.RGBA, gl.HALF_FLOAT, null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      var ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.deleteFramebuffer(fb);
+      gl.deleteTexture(tex);
+      return ok;
+    } catch (e) {
+      return false;
+    }
   }
 
   // ---------- the scene, once main.js has built it
@@ -187,6 +240,13 @@
     }
   }
   function sceneInfo() {
+    try {
+      return sceneRows();
+    } catch (e) {
+      return [['scene', 'probe threw: ' + e]];
+    }
+  }
+  function sceneRows() {
     var exp = window.__exp;
     var rows = [];
     var marks = D.marks || {};
@@ -226,6 +286,7 @@
   var staticRows = null;
   var open = true;
   function build() {
+    if (!document.body) return false;
     box = document.createElement('section');
     box.id = 'glt-diag';
     box.setAttribute('aria-label', '星河灯树诊断');
@@ -247,8 +308,10 @@
       return b;
     };
     btn('复制', function () {
-      var text = box.innerText;
-      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).catch(function () {});
+      try {
+        var text = box.innerText;
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).catch(function () {});
+      } catch (e) {}
     });
     var tg = btn('收起', function () {
       open = !open;
@@ -274,6 +337,7 @@
         e.stopPropagation();
       });
     });
+    return true;
   }
   function table(title, rows) {
     return (
@@ -301,6 +365,13 @@
   }
   // the first screen of a phone screenshot: enough to tell the cause on its own
   function summary(ev) {
+    try {
+      return summaryRows(ev);
+    } catch (e) {
+      return [['readout', 'summary threw: ' + e]];
+    }
+  }
+  function summaryRows(ev) {
     var pick = function (rows, key) {
       for (var i = 0; i < rows.length; i++) if (rows[i][0] === key) return rows[i][1];
       return '?';
@@ -327,16 +398,26 @@
   function render() {
     if (!box || !open) return;
     if (!staticRows) {
-      var gi;
+      var gi, bi;
       try {
         gi = glInfo();
       } catch (e) {
         gi = [['WebGL probe', 'threw: ' + e]];
       }
-      staticRows = { browser: browserInfo(), gl: gi };
+      try {
+        bi = browserInfo();
+      } catch (e) {
+        bi = [['browser probe', 'threw: ' + e]];
+      }
+      staticRows = { browser: bi, gl: gi };
     }
     var ev = D.events || [];
-    var html = table('摘要', summary(ev)) + table('启动', sceneInfo()) + table('浏览器', staticRows.browser) + table('WebGL', staticRows.gl);
+    var html;
+    try {
+      html = table('摘要', summary(ev)) + table('启动', sceneInfo()) + table('浏览器', staticRows.browser) + table('WebGL', staticRows.gl);
+    } catch (e) {
+      html = '<div style="color:#ff9c7a">readout failed: ' + esc(String(e)) + '</div>';
+    }
     html += '<div style="margin:12px 0 4px;color:#f2d29b;font-weight:bold">错误与警告（按时间，' + ev.length + ' 条）</div>';
     html += ev.length
       ? ev
@@ -361,19 +442,41 @@
   function tick() {
     clearTimeout(refresh);
     if (!open) return;
-    requestAnimationFrame(samplePixels);
-    render();
+    try {
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(samplePixels);
+      else setTimeout(samplePixels, 16);
+    } catch (e) {}
+    try {
+      render();
+    } catch (e) {
+      try {
+        body.innerHTML = '<div style="color:#ff9c7a">readout failed: ' + esc(String(e)) + '</div>';
+      } catch (x) {}
+    }
     refresh = setTimeout(tick, 2000);
   }
   function start() {
-    build();
+    if (!build()) return false;
+    // the start-up watch's plain readout was only a stand-in for this one
+    var plain = document.getElementById('glt-plain-diag');
+    if (plain && plain.parentNode) plain.parentNode.removeChild(plain);
     D.onevent = soon;
     tick();
+    return true;
   }
-  if (document.body) start();
-  else document.addEventListener('readystatechange', function ready() {
-    if (!document.body) return;
-    document.removeEventListener('readystatechange', ready);
-    start();
-  });
+  var started = false;
+  function tryStart() {
+    if (started) return;
+    try {
+      started = start();
+    } catch (e) {
+      // the overlay could not be built: the start-up watch shows its plain readout instead
+      try {
+        if (D.push) D.push('error', 'diag overlay failed: ' + e);
+      } catch (x) {}
+    }
+  }
+  if (document.body) tryStart();
+  else document.addEventListener('readystatechange', tryStart);
+  document.addEventListener('DOMContentLoaded', tryStart);
 })();

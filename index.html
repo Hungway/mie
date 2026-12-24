@@ -16,12 +16,23 @@
       var failed = false;
       // Chromium 85 and older lack Element.replaceChildren (main.js types the letter with it);
       // the rest of the page already runs there, so give it the one method.
-      if (!Element.prototype.replaceChildren) {
-        Element.prototype.replaceChildren = function () {
-          while (this.firstChild) this.removeChild(this.firstChild);
-          for (var i = 0; i < arguments.length; i++) this.appendChild(arguments[i]);
-        };
-      }
+      try {
+        if (!Element.prototype.replaceChildren) {
+          Element.prototype.replaceChildren = function () {
+            while (this.firstChild) this.removeChild(this.firstChild);
+            for (var i = 0; i < arguments.length; i++) this.appendChild(arguments[i]);
+          };
+        }
+      } catch (e) {}
+      // A webview that hides console (or hands out one without its methods) would otherwise break
+      // the page at its first console.log line: give it quiet stand-ins before any module runs.
+      try {
+        if (!window.console) window.console = {};
+        var noop = function () {};
+        ['log', 'info', 'debug', 'warn', 'error', 'trace'].forEach(function (k) {
+          if (typeof window.console[k] !== 'function') window.console[k] = noop;
+        });
+      } catch (e) {}
       var ready = function (fn) {
         if (document.body) return fn();
         document.addEventListener('readystatechange', function onReady() {
@@ -65,21 +76,85 @@
         push('rejection', r && (r.stack || r.message) ? r.stack || r.message : String(r));
         fatal('rejection');
       });
-      if (diag && window.console) {
-        ['error', 'warn'].forEach(function (k) {
-          var orig = console[k];
-          console[k] = function () {
-            try {
-              push(k, Array.prototype.map.call(arguments, function (a) {
-                return a && a.stack ? a.stack : typeof a === 'object' ? (function () { try { return JSON.stringify(a); } catch (x) { return String(a); } })() : String(a);
-              }).join(' '));
-            } catch (x) {}
-            return orig.apply(console, arguments);
-          };
+      // The plain readout: the few lines that still tell the story when src/diag.js itself could
+      // not load or draw (a webview that refuses a script, an overlay that throws while building).
+      function plainDiag(why) {
+        ready(function () {
+          var box = document.getElementById('glt-diag-body');
+          if (box && box.firstChild) return;
+          if (document.getElementById('glt-plain-diag')) return;
+          var el = document.createElement('pre');
+          el.id = 'glt-plain-diag';
+          el.style.cssText = 'position:fixed;top:0;left:0;right:0;bottom:0;z-index:101;margin:0;overflow:auto;background:#04060c;color:#f2e6cf;' +
+            'font:13px/1.5 ui-monospace,Menlo,Consolas,monospace;padding:14px;white-space:pre-wrap;word-break:break-all;' +
+            'user-select:text;-webkit-user-select:text';
+          var lines = ['星河灯树 · 诊断（简版）', why];
+          try { lines.push('UA: ' + navigator.userAgent); } catch (e) {}
+          var meta = document.querySelector('meta[name="glt-build"]');
+          lines.push('build: ' + ((meta && meta.content) || '?'));
+          var m = D.marks || {};
+          lines.push('milestones: ' + (Object.keys(m).length ? Object.keys(m).map(function (k) { return k + ' ' + m[k] + ' ms'; }).join(' · ') : '(none)'));
+          lines.push('');
+          (D.events || []).forEach(function (ev) { lines.push(ev.t + ' ms ' + ev.kind + ' ' + ev.text); });
+          el.textContent = lines.join('\n');
+          document.body.appendChild(el);
         });
-        var s = document.createElement('script');
-        s.src = './src/diag.js';
-        document.head.appendChild(s);
+      }
+      if (diag) {
+        ['error', 'warn'].forEach(function (k) {
+          try {
+            var orig = window.console[k];
+            window.console[k] = function () {
+              try {
+                push(k, Array.prototype.map.call(arguments, function (a) {
+                  return a && a.stack ? a.stack : typeof a === 'object' ? (function () { try { return JSON.stringify(a); } catch (x) { return String(a); } })() : String(a);
+                }).join(' '));
+              } catch (x) {}
+              try { return orig.apply(window.console, arguments); } catch (x) {}
+            };
+          } catch (x) {}
+        });
+        try {
+          var s = document.createElement('script');
+          s.src = './src/diag.js';
+          s.onerror = function () { plainDiag('src/diag.js 没能加载'); };
+          (document.head || document.documentElement).appendChild(s);
+        } catch (x) {
+          plainDiag('诊断脚本没能插入: ' + x);
+        }
+        // if the readout has not drawn itself by now, show the raw record instead of a black page
+        setTimeout(function () { plainDiag('诊断页 2.5 秒内没有画出来'); }, 2500);
+      }
+      // One line about this browser and its graphics, for the failure notice: a screenshot of the
+      // black page then says which engine it is and whether WebGL2 exists at all.
+      function probeLine() {
+        var parts = [];
+        try {
+          var ua = navigator.userAgent || '';
+          var cr = /Chrome\/([\d.]+)/.exec(ua);
+          parts.push('Chromium ' + (cr ? cr[1] : '?'));
+          var xw = /XWEB\/(\d+)/.exec(ua);
+          if (xw) parts.push('XWeb ' + xw[1]);
+        } catch (e) {}
+        try {
+          var cv = document.createElement('canvas');
+          var gl = cv.getContext('webgl2');
+          parts.push('WebGL2 ' + (gl ? '✓' : '✗'));
+          if (!gl) {
+            gl = cv.getContext('webgl') || cv.getContext('experimental-webgl');
+            parts.push('WebGL1 ' + (gl ? '✓' : '✗'));
+          }
+          if (gl) {
+            var dbg = gl.getExtension('WEBGL_debug_renderer_info');
+            var name = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+            parts.push(String(name || '?').slice(0, 90));
+            var lose = gl.getExtension('WEBGL_lose_context');
+            if (lose) lose.loseContext();
+          }
+        } catch (e) {
+          parts.push('GL probe: ' + e);
+        }
+        return parts.join(' · ');
       }
       function showFail(why) {
         if (failed || D.marks.firstframe != null) return;
@@ -94,12 +169,44 @@
             'font:400 15px/1.9 "Noto Serif SC","Songti SC","STSong",serif;letter-spacing:.08em;color:rgba(242,210,155,.86)';
           var message = document.createElement('div');
           message.setAttribute('role', 'status');
-          message.textContent = '这个浏览器暂时打不开星河灯树，请换用 Chrome 或 Safari';
+          var weixin = /MicroMessenger/i.test(navigator.userAgent || '');
+          message.textContent = weixin
+            ? '这个浏览器暂时打不开星河灯树，可点右上角 ··· 选「在浏览器打开」'
+            : '这个浏览器暂时打不开星河灯树，请换用 Chrome 或 Safari';
+          // the reason in a few words, read from the record: a phone screenshot then says enough
+          var cause = '';
+          try {
+            var ev = D.events || [];
+            for (var i = ev.length - 1; i >= 0 && !cause; i--) {
+              if (ev[i].kind === 'error' || ev[i].kind === 'rejection' || ev[i].kind === 'load') {
+                if (/WebGL/i.test(ev[i].text)) cause = '（图形 WebGL2 不可用）';
+                else if (/SyntaxError|Unexpected/i.test(ev[i].text)) cause = '（脚本语法不支持）';
+                else if (/import|module/i.test(ev[i].text)) cause = '（模块没能加载）';
+              }
+            }
+          } catch (x) {}
+          el.appendChild(message);
+          if (cause) {
+            var why2 = document.createElement('div');
+            why2.style.cssText = 'font-size:13px;opacity:.75;letter-spacing:.06em';
+            why2.textContent = cause;
+            el.appendChild(why2);
+          }
+          var probe = document.createElement('div');
+          probe.style.cssText = 'margin-top:6px;font-size:12px;line-height:1.6;opacity:.6;letter-spacing:0';
+          probe.textContent = probeLine();
+          el.appendChild(probe);
           var link = document.createElement('a');
           link.href = (location.search ? location.search + '&diag' : '?diag') + location.hash;
           link.textContent = '诊断';
           link.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;color:rgba(242,210,155,.65);font-size:13px;letter-spacing:.15em';
-          el.appendChild(message);
+          // an explicit navigation, in case a webview swallows the plain link tap
+          link.addEventListener('click', function (e) {
+            try {
+              e.preventDefault();
+              location.href = link.href;
+            } catch (x) {}
+          });
           el.appendChild(link);
           document.body.appendChild(el);
         });
@@ -134,7 +241,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#05070e" />
   <!-- written by tools/stamp-version.mjs at deploy; sw.js compares it with its own build -->
-  <meta name="glt-build" content="c57aee094b" />
+  <meta name="glt-build" content="f74b1682ab" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />

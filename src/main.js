@@ -164,7 +164,14 @@ sound.unlock(false);
 if (sound.running) startMusicOnce();
 // 微信: a callback from its JS bridge may start sound the way a tap does, so the first touch is not
 // needed there. Same entry as a tap; if the context still waits, the hint stays and a tap finishes it.
-if (/MicroMessenger/i.test(navigator.userAgent)) {
+const weixin = (() => {
+  try {
+    return /MicroMessenger/i.test(navigator.userAgent);
+  } catch {
+    return false;
+  }
+})();
+if (weixin) {
   const viaWeixin = () => {
     try {
       window.WeixinJSBridge.invoke('getNetworkType', {}, () => {
@@ -174,7 +181,15 @@ if (/MicroMessenger/i.test(navigator.userAgent)) {
       /* no bridge after all: the tap still works */
     }
   };
-  if (window.WeixinJSBridge?.invoke) viaWeixin();
+  // Reading the bridge can throw in a webview that keeps it behind a guarded getter: the sound
+  // then waits for a tap as it does everywhere else.
+  let hasBridge = false;
+  try {
+    hasBridge = !!window.WeixinJSBridge?.invoke;
+  } catch {
+    hasBridge = false;
+  }
+  if (hasBridge) viaWeixin();
   else document.addEventListener('WeixinJSBridgeReady', viaWeixin, { once: true });
 }
 
