@@ -7,8 +7,13 @@ const DEFAULT_CARD = {
   showTitle: true,
   showPoem: true,
   showBrand: true,
-  to: '致你：',
-  lines: ['这是测速用的测试版，', '信笺内容在设置里可以改。', '新春快乐，万事顺意。'],
+  to: '亲爱的朱女士：',
+  lines: [
+    '这一树灯火，一盏一盏为你点亮。',
+    '愿我们都找到想要的自由，',
+    '做两阵并肩的风，',
+    '吹过山海，吹向没看过的雪山与星河。',
+  ],
   showLetter: true,
 };
 
