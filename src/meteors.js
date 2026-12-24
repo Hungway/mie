@@ -11,7 +11,10 @@
 //
 // Timing runs on the page clock, so it pauses with the tab and freezes with ?still: nothing until
 // the scene is revealed, then about one every 6 s (never closer than 2.5 s), and now and then a
-// second one right after the first. Each burns 0.6-1.4 s with a train 8-15% of the screen width.
+// second one right after the first. Lengths vary (in units of the screen's shorter side, so a
+// phone and a monitor look alike): most are medium (0.35-0.65 of it, burning about a second),
+// some short, and about one in seven to ten is a long one (0.85-1.6, about two seconds) that crosses most
+// of the sky. A long one that finds no clear path (text, crown) becomes a medium one.
 //
 // URL, for stills:
 //   ?meteor        keep a meteor on screen; with ?still it is frozen mid-flight
@@ -112,7 +115,7 @@ void main() {
   vTW = T;
   // only well above the horizon (the tree's trunk and the floor lie below it)
   float elev = min(normalize(H - cameraPosition).y, normalize(T - cameraPosition).y);
-  vSky = smoothstep(0.04, 0.09, elev);
+  vSky = smoothstep(0.02, 0.045, elev);
   // warm white with a hint of the theme's glint colour
   vec3 warm = vec3(2.25, 2.0, 1.66);
   vHead = mix(warm, u_pal[4], 0.2);
@@ -291,9 +294,17 @@ export class Meteors {
   // Pick a path on screen (NDC), then put it on the far sky. A companion follows a path nearly
   // parallel to its leader's, a little way off.
   _plan(camera, rand, like, avoidText = true) {
-    const aspect = camera.aspect;
     const avoid = avoidText ? this._textBoxes() : [];
+    // travel is in shorter-side units; kx, ky turn it into NDC along x and y
+    const W = typeof window === 'undefined' ? 1 : window.innerWidth;
+    const H = typeof window === 'undefined' ? 1 : window.innerHeight;
+    const S = Math.min(W, H);
+    const kx = (2 * S) / W;
+    const ky = (2 * S) / H;
+    const roll = rand();
+    const wanted = roll < 0.14 ? 'long' : roll < 0.3 ? 'short' : 'medium';
     for (let tries = 0; tries < 90; tries++) {
+      const size = wanted === 'long' && tries >= 50 ? 'medium' : wanted;
       let x0;
       let y0;
       let ang;
@@ -304,11 +315,24 @@ export class Meteors {
         ang = like.ang + (rand() - 0.5) * 0.1;
         const off = (0.05 + rand() * 0.08) * (rand() < 0.5 ? -1 : 1);
         const back = (rand() - 0.3) * 0.12;
-        x0 = like.x0 + (-Math.sin(ang) * off + Math.cos(ang) * back) * 2;
-        y0 = like.y0 + (Math.cos(ang) * off + Math.sin(ang) * back) * 2 * aspect;
+        x0 = like.x0 + (-Math.sin(ang) * off + Math.cos(ang) * back) * kx;
+        y0 = like.y0 + (Math.cos(ang) * off + Math.sin(ang) * back) * ky;
         travel = like.travel * (0.75 + rand() * 0.3);
         tail = like.tail * (0.8 + rand() * 0.3);
         life = like.life * (0.7 + rand() * 0.35);
+      } else if (size === 'long') {
+        // from near one side, high up, shallow down across most of the sky: as far as the frame
+        // lets it (on a phone held upright that is about the whole width)
+        const right = rand() < 0.5;
+        x0 = (right ? -1 : 1) * (0.78 + rand() * 0.16);
+        y0 = 0.6 + rand() * 0.34;
+        const slope = ((5 + 20 * rand()) * Math.PI) / 180;
+        ang = right ? -slope : Math.PI + slope;
+        const room = Math.min((0.94 + Math.abs(x0)) / (Math.cos(slope) * kx), (y0 - 0.14) / (Math.sin(slope) * ky));
+        travel = Math.min(1.6, room * (0.82 + rand() * 0.16));
+        if (travel < 0.85) continue;
+        tail = travel * (0.4 + rand() * 0.2);
+        life = 1.5 + rand() * 0.7;
       } else {
         // mostly high and shallow, skimming the top of the sky; now and then a steeper one
         const high = rand() < 0.7;
@@ -318,17 +342,18 @@ export class Meteors {
         const right = x0 < -0.25 ? true : x0 > 0.25 ? false : rand() < 0.5;
         const slope = ((high ? 6 + 18 * rand() : 18 + 30 * rand()) * Math.PI) / 180;
         ang = right ? -slope : Math.PI + slope;
-        travel = 0.18 + rand() * 0.17; // screen widths
-        tail = 0.08 + rand() * 0.07;
-        life = 0.6 + rand() * 0.8;
+        const short = size === 'short';
+        travel = short ? 0.2 + rand() * 0.12 : 0.35 + rand() * 0.3;
+        tail = travel * (0.38 + rand() * 0.17);
+        life = short ? 0.5 + rand() * 0.3 : 0.7 + rand() * 0.5 + travel * 0.4;
       }
-      const x1 = x0 + Math.cos(ang) * travel * 2;
-      const y1 = y0 + Math.sin(ang) * travel * 2 * aspect;
+      const x1 = x0 + Math.cos(ang) * travel * kx;
+      const y1 = y0 + Math.sin(ang) * travel * ky;
       if (!this._clear(camera, x0, y0, x1, y1, avoid)) continue;
       const p0 = this._sky(camera, x0, y0, new THREE.Vector3());
       const p1 = this._sky(camera, x1, y1, new THREE.Vector3());
-      const bright = rand() < 0.12 ? 1.35 : 0.75 + rand() * 0.35;
-      return { x0, y0, ang, travel, tail, life, p0, p1, gain: bright, width: 0.62 + rand() * 0.2 };
+      const bright = size === 'long' ? 1.2 + rand() * 0.2 : rand() < 0.12 ? 1.35 : 0.75 + rand() * 0.35;
+      return { x0, y0, ang, travel, tail, life, p0, p1, gain: bright, width: (size === 'long' ? 0.72 : 0.62) + rand() * 0.2, size };
     }
     return null;
   }
@@ -348,7 +373,7 @@ export class Meteors {
       if (Math.abs(x) > 0.96 || y > 0.96 || y < 0.12) return false;
       for (const b of boxes) if (x > b[0] && x < b[2] && y > b[1] && y < b[3]) return false;
       const p = this._sky(camera, x, y, this._p);
-      if (p.y < camera.position.y + DIST * 0.1) return false;
+      if (p.y < camera.position.y + DIST * 0.045) return false; // about 2.6° up
       if (crownMiss(camera.position, p) < 1.12) hidden++;
     }
     return hidden === 0;

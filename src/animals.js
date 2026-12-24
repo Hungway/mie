@@ -15,6 +15,10 @@
 //   const animals = new Animals(exp);   // adds itself to exp.scene, updates in onBeforeRender
 //   animals.playShow();                 // right after fw.playShow(); t = 0 is now
 //   animals.stop(); animals.playing; animals.dispose();
+//   const off = animals.onHoof(({ leg, position, strength }) => ...);  // each hoofbeat of the horse
+//     (leg: 'hn' | 'hf' | 'fn' | 'ff', near / far hind / fore; position: world THREE.Vector3, reused;
+//     strength 0..1 from the leg and how far in view the hoof is). Live on the scene clock only:
+//     never while frozen, after a jump or while the page is hidden. Returns an unsubscribe.
 import * as THREE from 'three';
 import { NB, ANIMAL_VS, ANIMAL_FS, DUST_VS, DUST_FS } from './animals-shaders.js';
 import { mulberry32, clamp, lerp, smoothstep } from './util.js';
@@ -27,7 +31,6 @@ const SHOW_TEXT_FLIGHT = 1.3;
 const TEXT_FLY = 0.72;
 const TEXT_HOLD = 2.6;
 const HORSE_IN = 0.5;
-const HORSE_OUT = 3.5; // a fast pass: about three seconds across the sky
 const GOAT_IN = 6.5;
 const GOAT_DECEL = 8.35; // starts to slow down
 const GOAT_STOP_T = 1.35; // seconds of slowing down
@@ -171,21 +174,42 @@ const HORSE_BODY = [
   [-0.42, 0.6], [-0.53, 0.585], [-0.6, 0.64], [-0.64, 0.72], [-0.66, 0.79], [-0.665, 0.85], [-0.645, 0.905],
 ];
 const HORSE_CREST = [[0.64, 1.43], [0.6, 1.425], [0.54, 1.38], [0.47, 1.3], [0.4, 1.2], [0.33, 1.1], [0.27, 1.01]];
-// Gallop (transverse, right lead, after Muybridge 1878): hoof path over one leg cycle, psi = 0 at
-// touchdown; [psi, x, y, pastern angle (deg, fetlock to hoof)]. x is in rig units, y above the
-// (imaginary) ground. Stance is the first quarter; the rest is the swing: fold, gather under the
-// body, reach.
-const FORE_GAIT = [
-  [0.0, 0.7, 0.02, -58], [0.12, 0.4, -0.02, -38], [0.24, 0.06, 0.03, -95], [0.36, 0.12, 0.3, -150],
-  [0.5, 0.3, 0.44, -140], [0.66, 0.6, 0.42, -105], [0.8, 0.82, 0.24, -68], [0.92, 0.8, 0.08, -55], [1.0, 0.7, 0.02, -58],
-];
-const HIND_GAIT = [
-  [0.0, -0.06, 0.02, -62], [0.13, -0.38, -0.02, -42], [0.27, -0.8, 0.07, -112], [0.4, -0.82, 0.27, -150],
-  [0.55, -0.58, 0.38, -130], [0.72, -0.22, 0.34, -92], [0.88, 0.02, 0.15, -62], [1.0, -0.06, 0.02, -62],
-];
+// Gallop (transverse, right lead, after Muybridge 1878): footfalls LH, RH, LF, RF, then one
+// suspension with all four legs gathered under the body. Each hoof's path over one leg cycle,
+// psi = 0 at touchdown: [psi, x, y, pastern angle (deg, fetlock to hoof)], x in rig units,
+// y above the (imaginary) ground. The stance (psi 0 .. GALLOP_DUTY) is built from the flight
+// speed (gallopKeys): a planted hoof sweeps back under the body at exactly the speed the horse
+// flies, so the legs carry it instead of paddling on the spot. The swing keys fold the leg up
+// (fore: hoof tucked under the forearm, knee forward; hind: hock flexed behind), bring it
+// forward under the belly and reach out, retracting a little just before the next touchdown.
+const GALLOP_DUTY = 0.3; // share of the stride a hoof is on the ground (real gallops: 0.25-0.35)
+const GALLOP_P = 0.45; // seconds per stride: 2.2 strides a second, a horse at a fast gallop
+const FORE_SWING = [[0.4, 0.14, 0.2, -150], [0.52, 0.26, 0.42, -178], [0.66, 0.5, 0.44, -132], [0.8, 0.16, 0.22, -78], [0.91, 0.07, 0.06, -60]];
+const HIND_SWING = [[0.42, -0.76, 0.2, -152], [0.55, -0.62, 0.36, -140], [0.7, -0.32, 0.36, -102], [0.85, 0.12, 0.17, -66], [0.93, 0.05, 0.05, -60]];
+// stance centres (hoof under the shoulder / a little behind the hip) and pastern angles at
+// touchdown, early and late stance (the fetlock sinks), lift-off (heel up, toe last)
+const FORE_STANCE = { c: 0.39, pa: [-62, -40, -50, -108] };
+const HIND_STANCE = { c: -0.42, pa: [-62, -45, -56, -114] };
+// Swing x keys: the first three are absolute, the last two relative to the touchdown point.
+function gallopKeys(fore, sweep) {
+  const S = fore ? FORE_STANCE : HIND_STANCE;
+  const sw = fore ? FORE_SWING : HIND_SWING;
+  const td = S.c + sweep / 2;
+  const lo = S.c - sweep / 2;
+  const d = GALLOP_DUTY;
+  const keys = [
+    [0, td, 0, S.pa[0]],
+    [d / 3, td - sweep / 3, 0, S.pa[1]],
+    [(2 * d) / 3, td - (2 * sweep) / 3, 0, S.pa[2]],
+    [d, lo, 0.012, S.pa[3]],
+  ];
+  sw.forEach(([psi, x, y, a], i) => keys.push([psi, i < 3 ? x : td + x, y, a]));
+  keys.push([1, td, 0, S.pa[0]]);
+  return keys;
+}
 // footfalls in the stride: LH, RH, LF, RF (the near side, +z, is the horse's right)
-const GALLOP_OFF = { hn: 0.1, hf: 0.0, fn: 0.4, ff: 0.3 };
-const GALLOP_P = 0.42; // seconds per stride
+const GALLOP_OFF = { hn: 0.1, hf: 0.0, fn: 0.42, ff: 0.32 };
+const HORSE_V = 3.6; // nominal flight speed, rig units (withers heights) a second
 
 const GOAT_FORE = [[0.3, 0.74], [0.27, 0.52], [0.29, 0.28], [0.3, 0.0]];
 const GOAT_HIND = [[-0.36, 0.82], [-0.27, 0.56], [-0.43, 0.32], [-0.4, 0.0]];
@@ -614,7 +638,7 @@ function buildHorse(density, seed) {
   along(HORSE_CREST, strands, (x, y, tx, ty, s) => {
     const len = B.rand(0.18, 0.28) + 0.1 * Math.sin(Math.PI * clamp(s * 1.1, 0, 1));
     // drawn on the rest pose; the gallop carries the neck ~0.5 rad lower, so they lie back level
-    const ang = Math.PI + 0.36 + B.rand(-0.12, 0.12) - s * 0.16;
+    const ang = Math.PI + 0.46 + B.rand(-0.1, 0.1) - s * 0.16;
     const dx = Math.cos(ang);
     const dy = Math.sin(ang);
     const z = B.rand(-0.05, 0.07);
@@ -898,7 +922,40 @@ export class Animals {
     this._h = [0, 0];
     this._t2 = new THREE.Vector2();
     this._prevPsi = null;
+    this._hoofCbs = [];
+    this._hoofPsi = null;
+    this._hoofPos = new THREE.Vector3();
+    this._hoofEv = { leg: '', position: this._hoofPos, strength: 0 };
     window.__animals = this;
+  }
+
+  onHoof(cb) {
+    if (typeof cb !== 'function') return () => {};
+    this._hoofCbs.push(cb);
+    return () => (this._hoofCbs = this._hoofCbs.filter((f) => f !== cb));
+  }
+
+  // Hoofbeats for onHoof: a leg's cycle wrapping since the last frame is a touchdown.
+  _hoofbeats(live) {
+    const A = this.horse;
+    const psi = A.legs.map((L) => frac(A.phi - L.off));
+    const prev = this._hoofPsi;
+    this._hoofPsi = psi;
+    if (!live || !prev || !this._hoofCbs.length) return;
+    const cam = this.exp.camera;
+    A.legs.forEach((L, i) => {
+      if (!(psi[i] < prev[i] - 0.5)) return;
+      A.rig.hoof(L, this._h);
+      const p = A.localWorld(this._h[0], this._h[1], L.near ? LEG_Z : -LEG_Z, this._hoofPos);
+      // softer while the hoof is still off screen at the edges; the far legs and the fores a
+      // little softer than the near hinds that drive the stride
+      const q = this._w.copy(p).project(cam);
+      const inView = 1 - smoothstep(0.85, 1.15, Math.abs(q.x));
+      const strength = clamp((L.near ? 1 : 0.75) * (L.fore ? 0.85 : 1) * (0.25 + 0.75 * inView), 0, 1);
+      this._hoofEv.leg = L.prefix;
+      this._hoofEv.strength = strength;
+      for (const cb of this._hoofCbs) cb(this._hoofEv);
+    });
   }
 
   get playing() {
@@ -985,7 +1042,9 @@ export class Animals {
     const visW = hit(-1, 0).distanceTo(hit(1, 0));
     const feet = hit(0, portrait ? -0.6 : -0.8);
     // the horse is a pegasus high in the sky; the goat keeps its size on the ground
-    const hsc = portrait ? Math.min(visW * 0.16, visH * 0.075) : Math.min(visW * 0.085, visH * 0.125);
+    // the horse stands about twice as tall as the goat does on the glyphs (a horse is much the
+    // bigger animal), and still fits on the screen whole as it passes
+    const hsc = portrait ? Math.min(visW * 0.255, visH * 0.12) : Math.min(visW * 0.125, visH * 0.172);
     const gsc = (portrait ? Math.min(visW * 0.3, visH * 0.2) : Math.min(visW * 0.19, visH * 0.25)) * 0.68;
     // predicted text (fireworks.js _textCentre / text()), replaced by the real one at the burst
     const top = TREE_TOP.clone().project(cam).y;
@@ -1021,13 +1080,17 @@ export class Animals {
       portrait,
       az0: exp.orbit?.azimuth ?? 0,
       // in from the left low in the sky, out at the right higher up, on a gentle arc (feet height)
-      horseA: hit(-1, portrait ? 0.36 : 0.32).addScaledVector(right, -1.05 * hsc),
-      horseB: hit(1, portrait ? 0.6 : 0.56).addScaledVector(right, 1.8 * hsc),
-      horseArc: visH * 0.05,
+      horseA: hit(-1, portrait ? 0.3 : 0.15).addScaledVector(right, -1.05 * hsc),
+      horseB: hit(1, portrait ? 0.46 : 0.28).addScaledVector(right, 1.8 * hsc),
+      horseArc: visH * 0.04,
       goatX0: -half - 0.95 * gsc,
       goatX1: half * (portrait ? -0.42 : -0.36),
     };
     const p = this.plan;
+    // the horse flies at about its gallop speed (HORSE_V withers heights a second), so the pass
+    // takes longer on a wide screen; the stride sweep follows the real speed (_horse)
+    p.horseT = clamp(p.horseA.distanceTo(p.horseB) / (HORSE_V * hsc), 1.8, 3.4);
+    p.horseV = null; // rig units / s for the gait; null: from the path
     // goat speed: cruise, then ease to a stop (v = v0 (1 - u)^2 while slowing)
     const T1 = GOAT_DECEL - GOAT_IN;
     p.goatV0 = (p.goatX1 - p.goatX0) / (T1 + GOAT_STOP_T / 3);
@@ -1068,7 +1131,7 @@ export class Animals {
 
   // ------------------------------------------------------------ horse
   _horseU(ts) {
-    return (ts - HORSE_IN) / (HORSE_OUT - HORSE_IN);
+    return (ts - HORSE_IN) / this.plan.horseT;
   }
 
   // Pose + placement at show time ts. Returns false when off stage.
@@ -1085,38 +1148,52 @@ export class Animals {
     const dx = run.dot(p.right);
     const dy = run.dot(p.up) + p.horseArc * Math.PI * Math.cos(Math.PI * u);
     const ang = Math.atan2(dy, dx) * 0.55;
-    const speed = run.length() / (HORSE_OUT - HORSE_IN);
+    const speed = run.length() / p.horseT;
     const X = this._follow(p.right, this._r).normalize();
     const Xp = X.multiplyScalar(Math.cos(ang)).addScaledVector(p.up, Math.sin(ang));
     this._place(A, pos, Xp, sc);
 
     // Gallop: LH, RH, LF, RF footfalls, then the suspension with all four legs gathered under the
-    // body (Muybridge). On the air the "ground" is imaginary; the stride keeps the real rhythm.
+    // body (Muybridge). On the air the "ground" is imaginary; the stride keeps the real rhythm and
+    // the planted hooves sweep back at the flight speed.
     const phi = frac((ts - HORSE_IN) / GALLOP_P + 0.3);
     const rig = A.rig;
     const cw = (o) => Math.cos(TAU * (phi - o));
+    const v = p.horseV ?? speed / sc;
+    const sweep = clamp(v * GALLOP_DUTY * GALLOP_P, 0.2, 0.62);
+    if (A.sweep !== sweep) {
+      A.sweep = sweep;
+      A.keys = [gallopKeys(true, sweep), gallopKeys(false, sweep)];
+    }
     rig.rx = 0;
-    // highest in the suspension, lowest in the middle of the support phases
-    rig.ry = 0.02 + 0.045 * cw(0.84);
-    // forehand up off the hind push, down under the fore stance; back rounds when gathered
-    const flex = 0.06 * cw(0.84);
-    rig.set(0, 0.065 * cw(0.18) + flex * 0.5);
+    // one rise and fall a stride: highest at the end of the suspension, lowest under the fore stance
+    rig.ry = 0.03 + 0.065 * cw(0.86);
+    // pitch: the hinds land with the forehand high, the body tips nose-down over the hind stance
+    // onto the forelegs, which vault it back up into the suspension. The back rounds while the
+    // legs are gathered and stretches while they are spread.
+    const pitch = 0.1 * cw(0.0);
+    const flex = 0.075 * cw(0.86);
+    rig.set(0, pitch + flex * 0.5);
     rig.rel(1, -flex);
-    // neck reaches forward and down as the forelegs land; the head counters it a beat later
-    rig.rel(2, -0.48 - 0.08 * cw(0.5));
-    rig.rel(3, -0.1 - 0.05 * cw(0.56));
-    rig.rel(4, 0.32 + 0.08 * cw(0.66));
+    // the neck swings down as the forelegs take the weight and lifts in the suspension; the poll
+    // follows a beat later and the head partly counters it, so the head nods once a stride
+    rig.rel(2, -0.46 + 0.14 * cw(0.92));
+    rig.rel(3, -0.1 + 0.06 * cw(0.04));
+    rig.rel(4, 0.32 - 0.07 * cw(0.98));
     const G = this._g3 || (this._g3 = [0, 0, 0]);
     for (const L of A.legs) {
-      gait(L.fore ? FORE_GAIT : HIND_GAIT, frac(phi - L.off), G);
+      gait(A.keys[L.fore ? 0 : 1], frac(phi - L.off), G);
       const au = (L.fore ? 0.8 : 0.7) * (G[0] - L.nx);
       rig.leg(L, au, G[0], G[1], G[2]);
     }
-    // tail: streams out level, waves running back along it
-    rig.rel(21, 0.06 + 0.06 * Math.sin(TAU * (phi - 0.1)));
-    rig.rel(22, 0.07 * Math.sin(TAU * (phi - 0.25)));
-    rig.rel(23, 0.08 * Math.sin(TAU * (phi - 0.4)));
-    rig.rel(24, 0.09 * Math.sin(TAU * (phi - 0.55)));
+    // tail: streams out behind, lifting and dropping a little after the body, the wave running
+    // back along it (follow-through)
+    rig.rel(21, 0.05 - 0.6 * pitch + 0.1 * Math.sin(TAU * (phi - 0.95)));
+    rig.rel(22, 0.1 * Math.sin(TAU * (phi - 0.08)));
+    rig.rel(23, 0.12 * Math.sin(TAU * (phi - 0.22)));
+    rig.rel(24, 0.14 * Math.sin(TAU * (phi - 0.36)));
+    // mane and tail hair: the stride phase for their follow-through in the shader
+    A.dis.w = TAU + phi * TAU;
     A.state.x = 1;
     A.state.y = 1;
     A.state.z = 0;
@@ -1439,7 +1516,8 @@ export class Animals {
     if (frame === this._frame) return;
     this._frame = frame;
     const now = this.exp.time;
-    const dt = this._lastNow === undefined ? 0 : clamp(now - this._lastNow, 0, 0.1);
+    const rawDt = this._lastNow === undefined ? -1 : now - this._lastNow;
+    const dt = clamp(rawDt, 0, 0.1);
     this._lastNow = now;
     this._setColors(this.exp.themeId, 1 - Math.exp(-dt * 2.2));
     if (this.t0 === null) return;
@@ -1462,7 +1540,11 @@ export class Animals {
     // pose for this frame
     const h = this._horse(ts);
     this.horse.show(h);
-    if (h) this.horse.rig.commit();
+    if (h) {
+      this.horse.rig.commit();
+      // real time only: a normal frame step, not frozen, the page visible
+      this._hoofbeats(rawDt > 0 && rawDt < 0.1 && !this.exp.frozen && !document.hidden);
+    } else this._hoofPsi = null;
     const g = this._goat(ts);
     this.goat.show(g);
     if (g) this.goat.rig.commit();

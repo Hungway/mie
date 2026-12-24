@@ -8,9 +8,10 @@
 //   way emits 'qualitychange' { id, auto: true }.
 // URL: ?meteor[=progress] keeps a shooting star on screen for stills (see meteors.js).
 import * as THREE from 'three';
-import { generateTree, GLYPHS, CROWN } from './tree.js';
-import { generateScenery, generateSkyStars, milkyWayFrame, SKY, FACING } from './scenery.js';
+import { generateTree, GLYPHS, NOTE, CROWN } from './tree.js';
+import { generateScenery, generateSkyStars, milkyWayFrame, magellanicDirs, SKY, FACING } from './scenery.js';
 import { Meteors } from './meteors.js';
+import { StarNames } from './starnames.js';
 import { THEMES, QUALITY } from './themes.js';
 import { Post } from './post.js';
 import { Orbit } from './controls.js';
@@ -33,6 +34,13 @@ function attr(geo, name, array, size) {
 const vecs = (list) => list.map((c) => new THREE.Vector3(...c));
 
 const SHORT_LAND_SHIFT = 0.12;
+// Looking down from high up: the floor's outer ring turns see-through between these elevations
+// (radians), and an upright phone widens its view from BASE_FOV to WIDE_FOV (degrees) between
+// WIDE_EL, so 牛郎 and 织女 (34° apart, under the northern horizon) fit on one screen.
+const BASE_FOV = 40;
+const FLOOR_SEE = [0.3, 0.55];
+const WIDE_FOV = 64;
+const WIDE_EL = [0.3, 0.6];
 
 export class Experience {
   constructor(canvas, opts = {}) {
@@ -155,6 +163,7 @@ export class Experience {
       u_flake: { value: this.flake },
       u_pulse: { value: this.pulse },
       u_glyphs: { value: null },
+      u_note: { value: null }, // the personal lantern's inscription (red: ink, green: heart)
       // the real sky (scenery.js): the Milky Way's frame, and the turn of the whole sky that sets
       // the tree's facing for the screen shape (see _updateSky)
       u_skyRot: { value: 0 },
@@ -175,15 +184,64 @@ export class Experience {
     tex.minFilter = THREE.LinearMipmapLinearFilter;
     tex.magFilter = THREE.LinearFilter;
     this.u.u_glyphs.value = tex;
+    // the personal lantern's column (NOTE), 256 x 1024 (sharp even at the closest zoom): a 224 px
+    // cell per character and a lower 128 px one for the heart, on black, the brush characters in red and the heart in green, so
+    // the shader can ink one and tint the other (shaders.js LANTERN_FS maps it onto the silk)
+    const nv = document.createElement('canvas');
+    const chars = [...NOTE.text];
+    const rowH = (ch) => (ch === '♡' ? 128 : 224);
+    nv.width = 256;
+    nv.height = chars.reduce((h, ch) => h + rowH(ch), 0);
+    const noteTex = new THREE.CanvasTexture(nv);
+    noteTex.generateMipmaps = true;
+    noteTex.minFilter = THREE.LinearMipmapLinearFilter;
+    noteTex.magFilter = THREE.LinearFilter;
+    noteTex.anisotropy = 4;
+    this.u.u_note.value = noteTex;
+    const brush = (px) => `${px}px "Zhi Mang Xing", "Kaiti SC", "STKaiti", "KaiTi", serif`;
+    const heart = (ctx, x, y, r) => {
+      // two round lobes and a soft point
+      ctx.beginPath();
+      ctx.moveTo(x, y + r * 0.92);
+      ctx.bezierCurveTo(x - r * 0.28, y + r * 0.62, x - r * 1.08, y + r * 0.22, x - r * 1.0, y - r * 0.3);
+      ctx.bezierCurveTo(x - r * 0.94, y - r * 0.86, x - r * 0.2, y - r * 0.96, x, y - r * 0.42);
+      ctx.bezierCurveTo(x + r * 0.2, y - r * 0.96, x + r * 0.94, y - r * 0.86, x + r * 1.0, y - r * 0.3);
+      ctx.bezierCurveTo(x + r * 1.08, y + r * 0.22, x + r * 0.28, y + r * 0.62, x, y + r * 0.92);
+      ctx.closePath();
+      ctx.fill();
+    };
     const draw = () => {
       const ctx = cv.getContext('2d');
       ctx.clearRect(0, 0, cv.width, cv.height);
       ctx.fillStyle = '#fff';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.font = `${Math.round(cell * 0.8)}px "Zhi Mang Xing", "Kaiti SC", "STKaiti", "KaiTi", serif`;
+      ctx.font = brush(Math.round(cell * 0.8));
       [...GLYPHS].forEach((ch, i) => ctx.fillText(ch, cell * (i + 0.5), cell * 0.53));
       tex.needsUpdate = true;
+      const nc = nv.getContext('2d');
+      nc.fillStyle = '#000';
+      nc.fillRect(0, 0, nv.width, nv.height);
+      nc.textAlign = 'center';
+      nc.textBaseline = 'middle';
+      nc.font = brush(208);
+      // a thin stroke under the fill thickens the brush lines, which are seen small
+      nc.lineWidth = 12;
+      nc.lineJoin = 'round';
+      let y = 0;
+      for (const ch of chars) {
+        const h = rowH(ch);
+        if (ch === '♡') {
+          nc.fillStyle = '#0f0';
+          heart(nc, nv.width * 0.5, y + h * 0.5, 50);
+        } else {
+          nc.fillStyle = nc.strokeStyle = '#f00';
+          nc.strokeText(ch, nv.width * 0.5, y + h * 0.53);
+          nc.fillText(ch, nv.width * 0.5, y + h * 0.53);
+        }
+        y += h;
+      }
+      noteTex.needsUpdate = true;
     };
     draw();
     // The intro starts at load, so the brush font may arrive after the lanterns are lit: redraw
@@ -193,7 +251,7 @@ export class Experience {
     let done = false;
     const tryFont = () => {
       if (done) return;
-      document.fonts.load('96px "Zhi Mang Xing"', GLYPHS).then(
+      document.fonts.load('96px "Zhi Mang Xing"', GLYPHS + NOTE.text.replace('♡', '')).then(
         (faces) => {
           if (done || !faces.length) return;
           done = true;
@@ -254,6 +312,9 @@ export class Experience {
       u_fade: this.u.u_fade,
       u_bandFrame: this.u.u_bandFrame,
       u_skyRot: this.u.u_skyRot,
+      u_floorSee: (this.u.u_floorSee ||= { value: 0 }),
+      u_lmc: { value: new THREE.Vector3(...magellanicDirs()[0]) },
+      u_smc: { value: new THREE.Vector3(...magellanicDirs()[1]) },
     };
     this.skyTargets = {
       u_skyTop: new THREE.Vector3(...t.skyTop),
@@ -271,6 +332,10 @@ export class Experience {
     this.skyScene = new THREE.Scene();
     this.skyScene.add(mesh);
     this.skyCam = new THREE.Camera();
+    // star names, constellation figures (off until the panel switches them on)
+    const tn = performance.now();
+    this.starNames = new StarNames(this);
+    performance.measure('glt:star-names', { start: tn, end: performance.now() });
   }
 
   // The particle layers at the current tier's density. Called again by setQuality; the
@@ -282,8 +347,12 @@ export class Experience {
     }
     this._layers = [];
     const density = Math.min(this.quality.density, DENSITY_CAP[this.quality.id] ?? Infinity);
+    let tb = performance.now();
     const tree = generateTree({ density });
+    performance.measure('glt:tree', { start: tb, end: performance.now() });
+    tb = performance.now();
     const scenery = generateScenery({ density });
+    performance.measure('glt:scenery', { start: tb, end: performance.now() });
 
     const add = (geo, mat, Type = THREE.Points) => {
       const obj = new Type(geo, mat);
@@ -477,6 +546,15 @@ export class Experience {
     this._showSeen = show;
     const dim = show ? 0.35 : 1;
     this.u.u_skyDim.value += (dim - this.u.u_skyDim.value) * (1 - Math.exp(-dt * 1.5));
+    const el = this.orbit.elevation;
+    this.u.u_floorSee.value = smoothstep(FLOOR_SEE[0], FLOOR_SEE[1], el);
+    const fov = this.portrait ? BASE_FOV + (WIDE_FOV - BASE_FOV) * smoothstep(WIDE_EL[0], WIDE_EL[1], el) : BASE_FOV;
+    if (Math.abs(fov - this.camera.fov) > 1e-3) {
+      this.camera.fov = fov;
+      this.camera.updateProjectionMatrix();
+      this.u.u_pixelScale.value = this.u.u_res.value.y / (2 * Math.tan(THREE.MathUtils.degToRad(fov) / 2));
+    }
+    this.starNames.update(dt);
   }
 
   _sortLanterns() {
@@ -531,9 +609,9 @@ export class Experience {
     if (this.shortLand) this.camera.setViewOffset(w, h, -SHORT_LAND_SHIFT * w * (this._shiftK ?? 1), 0, w, h);
     else this.camera.clearViewOffset();
     this.camera.updateProjectionMatrix();
-    const fov = THREE.MathUtils.degToRad(this.camera.fov);
-    const tan = Math.tan(fov / 2);
-    this.u.u_pixelScale.value = bh / (2 * tan);
+    this.u.u_pixelScale.value = bh / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2));
+    // the framing distance is always worked out for the normal view (the wide one is temporary)
+    const tan = Math.tan(THREE.MathUtils.degToRad(BASE_FOV) / 2);
     this.u.u_dpr.value = dpr * ss;
     this.u.u_res.value.set(bw, bh);
     this.fireworks?.setDpr(dpr * ss);
@@ -817,12 +895,15 @@ export class Experience {
     // shooting stars once the scene is revealed; the fireworks show has the sky to itself
     this.meteors.update(this.time, this.camera, { live: this._revealSent, quiet: !!this.fireworks?.showPlaying || this.orbit.pointers.size > 0, frozen: this.frozen });
 
+    const tr = performance.now();
     this.post.begin();
     this.renderer.render(this.skyScene, this.skyCam);
     if (!this.debugNoScene) this.renderer.render(this.scene, this.camera);
     this.post.end(this.time);
 
     this._frames = (this._frames || 0) + 1;
+    // the first frames compile the shaders and upload the buffers
+    if (this._frames <= 2) performance.measure('glt:render' + this._frames, { start: tr, end: performance.now() });
     if (this._frames === 2) this._emit('firstframe');
     this._watchSpeed(gap);
     if (this.params.has('fps')) {

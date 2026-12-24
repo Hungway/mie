@@ -25,6 +25,27 @@ float lightKernel(vec2 q, float px) {
 }
 `;
 
+// Sky seen past the floor: 0 where the line of sight lands on the galaxy floor, rising to 1 just
+// beyond its rim, a little dimmer near the horizon (on both sides). The floor's rim is the horizon
+// one sees; the sky below the horizon (the southern sky) shows only past it, from high up.
+// Seen from high up (u_floorSee, 0..1, set by Experience from the camera's elevation) the floor's
+// outer ring lets most of the sky behind it through; its middle always hides it. FLOOR_PASS is
+// shared with the sky shader and starnames.js (floorPass).
+const FLOOR_PASS = /* glsl */ `
+uniform float u_floorSee;
+float floorPass(float r) {
+  return max(smoothstep(14.0, 18.0, r), u_floorSee * 0.8 * smoothstep(7.0, 12.5, r));
+}
+`;
+const PAST_FLOOR = /* glsl */ `
+${FLOOR_PASS}
+float pastFloor(vec3 d) {
+  if (d.y >= 0.0) return mix(0.6, 1.0, smoothstep(-0.03, 0.12, d.y));
+  vec2 hit = cameraPosition.xz + d.xz * (cameraPosition.y / -d.y);
+  return floorPass(length(hit)) * mix(0.6, 1.0, smoothstep(0.06, 0.25, -d.y));
+}
+`;
+
 // ---------------------------------------------------------------- scenery points
 // kinds: 0 galaxy floor, 3 ripple, 4 star, 6 far sky lantern, 7 rising spark, 8 Milky Way dust
 // Stars and the Milky Way are world directions placed at a fixed distance from the camera, so
@@ -49,16 +70,7 @@ varying vec3 vColor;
 varying float vKind;
 varying float vPx;
 ${COMMON}
-// Sky seen past the floor: 0 where the line of sight lands on the galaxy floor, rising to 1 just
-// beyond its rim, a little dimmer near the horizon. The floor's rim is the horizon one sees.
-float pastFloor(vec3 d) {
-  float hz = 1.0;
-  if (d.y < 0.0) {
-    vec2 hit = cameraPosition.xz + d.xz * (cameraPosition.y / -d.y);
-    hz = smoothstep(13.0, 20.0, length(hit));
-  }
-  return hz * mix(0.6, 1.0, smoothstep(-0.03, 0.12, d.y));
-}
+${PAST_FLOOR}
 void main() {
   float kind = aA.x;
   float gain = aA.z;
@@ -155,6 +167,8 @@ void main() {
   float haze = sky ? 1.0 : mix(1.1, 0.68, clamp((depth - 10.0) / 30.0, 0.0, 1.0));
   vColor = col * gain * vis * fade * haze * (1.0 + boost);
   vKind = kind;
+  // sky behind the floor costs no pixels
+  if (sky && vis < 0.001) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 }
 `;
 
@@ -391,6 +405,7 @@ void main() {
 
 export const LANTERN_FS = /* glsl */ `
 uniform sampler2D u_glyphs;
+uniform sampler2D u_note;
 uniform float u_treeDim;
 varying vec3 vTop;
 varying vec3 vBot;
@@ -460,8 +475,8 @@ void main() {
     seam *= (1.0 - smoothstep(0.7, 0.98, abs(v))) * (1.0 - smoothstep(0.9, 1.0, abs(nx)));
     float panel = sin(3.14159 * fract(lon));
     col *= (1.0 - 0.4 * seam * detail) * mix(1.0, 0.9 + 0.1 * panel, detail);
-  } else {
-    // ink-wash mountains on the tall lanterns, with a small seal
+  } else if (vInfo.y < 7.5) {
+    // ink-wash mountains on the tall lanterns, with a small seal (not on the personal one)
     float ph = vInfo.z * 40.0;
     float m1 = 0.1 + 0.2 * sin(nx * 2.4 + ph) + 0.08 * sin(nx * 6.1 + ph * 1.7);
     float m2 = -0.38 + 0.14 * sin(nx * 3.3 + ph * 0.6) + 0.05 * sin(nx * 9.0 + ph);
@@ -478,9 +493,21 @@ void main() {
   // a calligraphy character on some lanterns
   float gs = shape < 0.5 ? 0.3 : 0.27;
   vec2 gq = clamp(q / (2.0 * gs) + 0.5, 0.0, 1.0);
-  float inG = step(abs(q.x), gs) * step(abs(q.y), gs) * step(-0.5, vInfo.y);
-  float glyph = texture2D(u_glyphs, vec2((max(vInfo.y, 0.0) + gq.x) / 8.0, gq.y)).a * inG;
+  float inG = step(abs(q.x), gs) * step(abs(q.y), gs) * step(-0.5, vInfo.y) * step(vInfo.y, 7.5);
+  float glyph = texture2D(u_glyphs, vec2((min(max(vInfo.y, 0.0), 7.0) + gq.x) / 8.0, gq.y)).a * inG;
   col = mix(col, col * 0.16, glyph * 0.92 * smoothstep(8.0, 18.0, vPx));
+  if (vInfo.y > 7.5) {
+    // the personal lantern (tree.js NOTE): its column of characters down the middle (a 1:4
+    // texture), dense warm-brown brush ink and a heart in a soft rouge tint of the silk
+    vec2 nh = vec2(0.13, 0.52);
+    vec2 nq = q / (2.0 * nh) + 0.5;
+    float inN = step(abs(q.x), nh.x) * step(abs(q.y), nh.y);
+    vec3 nt = texture2D(u_note, vec2(nq.x, nq.y)).rgb * inN;
+    float seen = smoothstep(10.0, 24.0, vPx);
+    // ink: a deep warm brown, scaled by the silk so it dims and flickers with the lantern
+    col = mix(col, col * vec3(0.028, 0.018, 0.011), nt.r * seen);
+    col = mix(col, col * vec3(0.78, 0.22, 0.3), nt.g * 0.9 * seen);
+  }
 
   // caps, hook and tassel
   float topY = H + 0.035;
@@ -557,6 +584,7 @@ attribute vec3 aC;
 varying vec3 vColor;
 varying float vHalo;
 ${COMMON}
+${PAST_FLOOR}
 void main() {
   vec3 d = aD;
   d.xz = rot2(d.xz, u_skyRot);
@@ -573,8 +601,11 @@ void main() {
     tw = 0.93 + 0.07 * sin(u_time * (1.3 + aD.x) + aD.z * 30.0);
   }
   float gain = 1.0 + 1.1 * pow(flux, 0.5);
-  vColor = aC * gain * tw * u_fade * u_skyDim * smoothstep(-0.005, 0.06, d.y);
+  // dimmed into the haze near the horizon; below it only seen past the floor's rim
+  float vis = d.y >= 0.0 ? smoothstep(-0.005, 0.06, d.y) : pastFloor(d) * smoothstep(0.005, 0.06, -d.y);
+  vColor = aC * gain * tw * u_fade * u_skyDim * vis;
   vHalo = clamp(0.25 + 0.35 * pow(flux, 0.5), 0.0, 1.0);
+  if (vis < 0.001) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 }
 `;
 
@@ -611,7 +642,10 @@ uniform float u_time;
 uniform float u_fade;
 uniform mat3 u_bandFrame;
 uniform float u_skyRot;
+uniform vec3 u_lmc; // the Magellanic Clouds, in the sky frame (scenery.js magellanicDirs)
+uniform vec3 u_smc;
 varying vec2 vUv;
+${FLOOR_PASS}
 float hash(vec3 p) {
   p = fract(p * 0.3183099 + 0.1);
   p *= 17.0;
@@ -638,7 +672,11 @@ void main() {
   vec4 wp = u_invViewProj * vec4(vUv * 2.0 - 1.0, 1.0, 1.0);
   vec3 dir = normalize(wp.xyz / wp.w - u_camPos);
   float h = dir.y;
-  vec3 col = mix(u_skyHorizon, u_skyTop, smoothstep(-0.05, 0.55, h));
+  // below the horizon the sky is seen only past the floor's rim (from high up): there it darkens
+  // again away from the horizon, as the sky above does
+  float past = 1.0;
+  if (h < 0.0) past = floorPass(length(u_camPos.xz + dir.xz * (u_camPos.y / -h)));
+  vec3 col = mix(u_skyHorizon, u_skyTop, min(1.0, smoothstep(-0.05, 0.55, h) + past * smoothstep(0.05, 0.6, -h)));
   col += u_horizonGlow * exp(-abs(h - 0.02) * 9.0);
   // The Milky Way in galactic coordinates (u = longitude, v = latitude): a soft glow that follows
   // the star dust, grainy clouds, the dark rift (same curve as laneAt in scenery.js) on the
@@ -667,9 +705,11 @@ void main() {
   lane *= 1.0 - smoothstep(1.2, 1.9, abs(u));
   float rich = 0.45 + 0.55 * (0.5 + 0.5 * cos(u));
   float mw = glow * (0.25 + 1.5 * cloud * cloud) * (0.75 + 0.5 * grain) * (1.0 - 0.8 * lane) * rich;
-  float past = 1.0;
-  if (h < 0.0) past = smoothstep(13.0, 20.0, length(u_camPos.xz + dir.xz * (u_camPos.y / -h)));
-  col += u_band * mw * 4.0 * past * mix(0.6, 1.0, smoothstep(-0.03, 0.12, h));
+  // the Magellanic Clouds: two faint, grainy patches of the far southern sky
+  float lmc = exp(-(1.0 - dot(ld, u_lmc)) / (0.5 * 0.08 * 0.08));
+  float smc = 0.7 * exp(-(1.0 - dot(ld, u_smc)) / (0.5 * 0.045 * 0.045));
+  mw += (lmc + smc) * (0.35 + 0.5 * grain) * 0.6;
+  col += u_band * mw * 4.0 * past * mix(0.6, 1.0, h >= 0.0 ? smoothstep(-0.03, 0.12, h) : smoothstep(0.06, 0.25, -h));
   col *= mix(0.2, 1.0, u_fade);
   gl_FragColor = vec4(col, 1.0);
 }

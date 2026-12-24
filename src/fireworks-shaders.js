@@ -96,6 +96,13 @@ uniform vec2 u_res;
 uniform float u_g;
 uniform float u_gain;
 uniform vec4 u_px; // min core px, max core px, max sprite px, dpr
+// sky text colours of the current theme: main, highlight, ignition white, burnt-out ember.
+// Themed glyph sparks carry (mix, gain, -1) in aC.rgb and are coloured from these, so the text
+// follows a theme change at any stage.
+uniform vec3 u_txA;
+uniform vec3 u_txB;
+uniform vec3 u_txHot;
+uniform vec3 u_txEmber;
 
 attribute vec4 aV;
 attribute vec4 aC;
@@ -351,7 +358,8 @@ void main() {
     float th = age - TEXT_FLY - hold;
     float tw = hash21(vec2(seed * 53.0, floor(u_time * 7.0 + seed * 17.0)));
     float glint = step(0.975, hash21(vec2(seed * 71.0, floor(u_time * 12.0 + seed * 5.0))));
-    vec3 col = mix(base, HOT * 2.0, exp(-age * 5.5) * 0.7);
+    if (aC.z < -0.5) base = mix(u_txA, u_txB, aC.x) * aC.y;
+    vec3 col = mix(base, u_txHot * 2.0, exp(-age * 5.5) * 0.7);
     float b;
     if (th < 0.0) {
       // dimmer while flying out (thousands of streaks overlap), full once the glyphs settle
@@ -360,7 +368,7 @@ void main() {
     } else {
       float x = th / fall;
       b = pow(max(1.0 - x, 0.0), 1.35) * (0.75 + 0.5 * tw);
-      col = mix(col, EMBER * lum(base) * 0.85, smoothstep(0.05, 0.85, x));
+      col = mix(col, u_txEmber * lum(base) * 0.85, smoothstep(0.05, 0.85, x));
     }
     cA = col * b;
     cB = cA * 0.3;
@@ -458,6 +466,8 @@ uniform float u_size;     // spark diameter (world)
 uniform float u_gl;       // gravity in digit heights / s^2
 uniform vec3 u_colA;
 uniform vec3 u_colB;
+uniform vec3 u_txHot;
+uniform vec3 u_txEmber;
 uniform vec3 u_dens;      // brightness of 三, 二, 一 (denser numerals are dimmed a little)
 
 attribute vec4 aB;
@@ -552,18 +562,18 @@ void main() {
   vec3 base = mix(u_colA, u_colB, aD.w);
   float tw = hash21(vec2(seed * 53.0, floor(u_time * 7.0 + seed * 17.0)));
   float glint = step(0.975, hash21(vec2(seed * 71.0, floor(u_time * 12.0 + seed * 5.0))));
-  vec3 col = mix(base, HOT * 2.0, exp(-t * 5.5) * 0.7);
+  vec3 col = mix(base, u_txHot * 2.0, exp(-t * 5.5) * 0.7);
   float b;
   if (ba < 0.0) {
     b = smoothstep(0.0, 0.06, t) * (0.42 + 0.58 * smoothstep(0.3, 0.95, t / FLY));
     if (t > FLY) b *= 0.725 + 0.41 * tw + glint * 1.3;
     // a little hotter while flowing from one digit to the next
-    col = mix(col, HOT * 2.1, 0.3 * mo);
+    col = mix(col, u_txHot * 2.1, 0.3 * mo);
     b *= 1.0 + 0.25 * mo;
   } else {
     float xb = ba / life;
-    col = mix(base, HOT * 2.1, 0.75 * exp(-ba * 9.0));
-    col = mix(col, EMBER * dot(base, vec3(0.3333)) * 0.85, smoothstep(0.1, 0.9, xb));
+    col = mix(base, u_txHot * 2.1, 0.75 * exp(-ba * 9.0));
+    col = mix(col, u_txEmber * dot(base, vec3(0.3333)) * 0.85, smoothstep(0.1, 0.9, xb));
     b = pow(max(1.0 - xb, 0.0), 1.3) * (0.8 + 0.4 * tw) * (1.0 + 0.7 * exp(-ba * 10.0));
   }
   vec3 cA = col * b * dens;

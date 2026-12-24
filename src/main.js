@@ -1,6 +1,7 @@
 import { Experience } from './experience.js';
 import { THEMES, THEME_ORDER, QUALITY } from './themes.js';
 import { Sound, TRACKS } from './audio.js';
+import { loadMoreFonts, fontReady, registerWorker } from './load.js';
 
 const DEFAULT_CARD = {
   title: '新春快乐',
@@ -84,6 +85,9 @@ function applyTitle() {
 }
 applyTitle();
 applyParts();
+// fonts beyond the intro's own glyphs: start them now that the scripts are in (load.js)
+loadMoreFonts();
+fontReady('400 16px "LXGW WenKai"', card.to + card.lines.join(''));
 
 // ---------- scene and sound: the tree starts growing at load ----------
 const qualityId = (id) => (QUALITY[id]?.id === id ? id : null);
@@ -102,7 +106,10 @@ function firstTrack() {
   const saved = Number(store.get('glt.track'));
   return Number.isInteger(saved) && saved >= 0 && saved < n ? saved : 0;
 }
-const sound = new Sound('./audio/', { track: firstTrack() });
+// Nothing downloads before the first frame: the page's own files come first (a tap loads at once).
+const sound = new Sound('./audio/', { track: firstTrack(), defer: true });
+exp.on('firstframe', () => sound.load());
+setTimeout(() => sound.load(), 6000); // in case the scene never draws
 window.__exp = exp;
 window.__sound = sound;
 // Particle horse and goat for the fireworks show: a module of its own; the page works without it.
@@ -129,8 +136,10 @@ function startMusicOnce() {
 }
 musicPending(true);
 sound.onrunning = startMusicOnce;
+// the other pieces download in the background once the intro is over (audio.js preloadRest)
+exp.on('introdone', () => sound.preloadRest());
 GESTURES.forEach((type) => window.addEventListener(type, unlock, GESTURE_OPTS));
-sound.unlock();
+sound.unlock(false);
 if (sound.running) startMusicOnce();
 
 // ---------- letter typing ----------
@@ -161,12 +170,19 @@ async function typeLetter(instant = false) {
   }
 }
 
-exp.on('reveal', () => body.classList.add('revealed'));
+// the title is written out once its font is in (never in a stand-in font first), 5 s at most
+let revealSeq = 0;
+exp.on('reveal', () => {
+  const k = revealSeq;
+  fontReady('600 40px "Noto Serif SC"', $('greeting').textContent).then(() => k === revealSeq && body.classList.add('revealed'));
+});
+registerWorker(new Promise((go) => exp.on('introdone', go))); // service worker for the next visit, after the intro (load.js)
 exp.on('introdone', () => {
   typeLetter(exp.frozen);
   exp.fireworks?.setAmbient(true);
 });
 exp.on('introstart', () => {
+  revealSeq++;
   body.classList.remove('revealed', 'hint-off');
   resetLetter();
 });
@@ -178,38 +194,176 @@ exp.on('tap', () => {
   if (!pressWhilePending) body.classList.add('hint-off');
 });
 
-// ---------- fireworks: sound for every rocket and burst, and the 三·二·一 show ----------
+// ---------- fireworks: sound for every burst and fall, and the 三·二·一 show ----------
 const rnd = (a, b) => a + Math.random() * (b - a);
+const pick = (list) => list[Math.floor(Math.random() * list.length)];
 const level = (d) => Math.min(1, Math.max(0.14, Math.pow(20 / Math.max(d, 1), 1.15)));
-const BIG_SHELLS = /willow|brocade|palm|chrysanthemum|text/;
+const BIG_SHELLS = /willow|brocade|palm|chrysanthemum|text|horsetail/;
 // Event delays are seconds from now; sound reaches us a little after the light.
 const when = (e, d = 0) => Math.max(0, (e.delay || 0) + Math.min(d / 240, 0.5));
+// far shells sound duller as well as softer (air takes the top off)
+const muffle = (d) => (d > 30 ? Math.max(1400, 9000 * Math.pow(30 / d, 2.5)) : 0);
 const SHOW_FX = 1.35;
+// 升空「咻」: off (0). To bring it back, quieter than before, set e.g. 0.3 (the old level was 1).
+const LIFT_GAIN = 0;
 let showing = false;
 // Far-off background shells stay soft under the music; tapped shells and the show get more punch.
 const mix = (e) => (e.ambient ? 0.45 : showing ? SHOW_FX : 1.2);
+// What each kind of shell does after its main report (gain, start after the burst, length in s;
+// `life` is the shell's own lifetime from fireworks.js). Everything gets a fresh rate, start point
+// and level each time, so two shells of a kind never sound quite the same.
+//   柳 锦冠 马尾: a long soft sizzle as the glitter falls; 棕榈 a shorter one
+//   闪烁: fine crisp blinks; 牡丹 菊 环 土星 拼字: the report and a faint afterglow only
+//   龙蛋 千轮 子母 十字: their crackle / string of small reports comes with the 'crackle' event
+const FALL = {
+  willow: { g: 0.95, at: 0.35, len: (l) => Math.min(l - 0.4, 4.6) },
+  brocade: { g: 0.85, at: 0.3, len: (l) => Math.min(l - 0.4, 4.2) },
+  horsetail: { g: 0.9, at: 0.55, len: (l) => Math.min(l - 0.5, 4.4) },
+  palm: { g: 0.6, at: 0.3, len: (l) => Math.min(l * 0.7, 3.0) },
+  chrysanthemum: { g: 0.32, at: 0.3, len: () => 2.2 },
+  peony: { g: 0.18, at: 0.25, len: () => 1.5 },
+  ring: { g: 0.18, at: 0.25, len: () => 1.5 },
+  saturn: { g: 0.2, at: 0.25, len: () => 1.6 },
+};
+let lastBoom = '';
+function boom(e, d, big) {
+  // two takes of each size, alternated at random, never the same take twice in a row
+  const takes = big ? ['firework-burst-big', 'firework-burst-big-2'] : ['firework-burst-small', 'firework-burst-small-2'];
+  let name = pick(takes);
+  if (name === lastBoom && Math.random() < 0.7) name = takes[1 - takes.indexOf(name)];
+  lastBoom = name;
+  // small-charge shells (strobe, senrin) report a little lighter
+  const soft = /strobe|senrin/.test(e.type || '') ? 0.8 : 1;
+  sound.play(name, {
+    delay: when(e, d),
+    gain: level(d) * rnd(0.8, 1) * mix(e) * soft,
+    rate: big ? rnd(0.9, 1.06) : rnd(0.92, 1.1),
+    pan: 0.7 * exp.panFor(e.position),
+    lp: muffle(d),
+  });
+}
 function wireFireworkSound(fw) {
+  if (LIFT_GAIN > 0) sound.want('firework-lift');
   fw.on('launch', (e) => {
     // a shell someone tapped: the music steps back while it flies and bursts
     if (!e.ambient && !showing) sound.duckForShell(4);
+    if (LIFT_GAIN <= 0) return;
     const d = exp.distanceTo(e.position);
-    sound.play('firework-lift', { delay: when(e), gain: 0.7 * level(d) * mix(e), rate: rnd(0.96, 1.04), pan: 0.7 * exp.panFor(e.position) });
+    sound.play('firework-lift', { delay: when(e), gain: 0.7 * LIFT_GAIN * level(d) * mix(e), rate: rnd(0.96, 1.04), pan: 0.7 * exp.panFor(e.position) });
   });
   fw.on('burst', (e) => {
     const d = e.distance ?? exp.distanceTo(e.position);
-    const big = BIG_SHELLS.test(e.type || '') || (e.scale ?? 1) >= 0.9;
-    sound.play(big ? 'firework-burst-big' : 'firework-burst-small', {
-      delay: when(e, d),
-      gain: level(d) * rnd(0.8, 1) * mix(e),
-      rate: rnd(0.95, 1.05),
-      pan: 0.7 * exp.panFor(e.position),
-    });
+    const type = e.type || '';
+    const big = BIG_SHELLS.test(type) || (e.scale ?? 1) >= 0.9;
+    boom(e, d, big);
+    const t = when(e, d);
+    const pan = 0.7 * exp.panFor(e.position);
+    const lp = muffle(d);
+    const life = e.life || 2.5;
+    const f = FALL[type];
+    // afterglows are only for shells near enough to hear them; falls carry further
+    if (f && (f.g > 0.3 || !e.ambient)) {
+      const len = Math.max(0.8, f.len(life));
+      sound.play('firework-fall', {
+        delay: t + f.at * rnd(0.85, 1.15),
+        gain: f.g * level(d) * mix(e) * rnd(0.8, 1.05),
+        rate: rnd(0.9, 1.1),
+        offset: rnd(0, 0.3),
+        duration: len,
+        fade: Math.min(1.4, len * 0.45),
+        pan: pan * rnd(0.7, 1.2),
+        lp,
+      });
+    }
+    if (type === 'strobe') {
+      const len = Math.max(1.2, Math.min(life - 0.4, 2.9));
+      sound.play('firework-strobe', {
+        delay: t + rnd(0.38, 0.5),
+        gain: 0.95 * level(d) * mix(e) * rnd(0.85, 1.05),
+        rate: rnd(0.9, 1.1),
+        offset: rnd(0, 0.25),
+        duration: len,
+        fade: 0.6,
+        pan,
+        lp,
+      });
+    }
+    if (type === 'text') {
+      // the glyphs drift down as glitter once they have stood; firecrackers greet 新春快乐 (show only)
+      const fallAt = e.fallAt ?? 3.3;
+      sound.play('firework-fall', { delay: t + fallAt + 0.2, gain: 0.55 * mix(e) * level(d), rate: rnd(0.95, 1.05), offset: 0.1, duration: 2.6, fade: 1.2, pan });
+      if (showing) sound.play('firecracker-string', { delay: t + 0.35, gain: 0.3 * SHOW_FX, pan: -0.35 });
+    }
   });
   fw.on('crackle', (e) => {
     const d = e.distance ?? exp.distanceTo(e.position);
-    sound.play('firework-crackle', { delay: when(e, d), gain: 0.8 * level(d) * mix(e), rate: rnd(0.95, 1.05), pan: 0.7 * exp.panFor(e.position) });
+    const o = { delay: when(e, d), pan: 0.7 * exp.panFor(e.position), lp: muffle(d) };
+    const k = level(d) * mix(e);
+    switch (e.type) {
+      case 'crackle': // 龙蛋: the whole cloud crackles
+        sound.play('firework-dragon', { ...o, gain: 1.0 * k * rnd(0.85, 1.05), rate: rnd(0.9, 1.1), offset: rnd(0, 0.05) });
+        break;
+      case 'senrin': // 千轮: one small report per little flower, one after another
+        sound.play('firework-pops', { ...o, gain: 0.95 * k * rnd(0.85, 1.05), rate: rnd(0.88, 1.12) });
+        break;
+      case 'multibreak': // 子母: every star blooms again, nearly at once: a tight run of small reports
+        sound.play('firework-pops', { ...o, gain: 0.8 * k * rnd(0.85, 1.05), rate: rnd(1.45, 1.75) });
+        break;
+      case 'crossette': // 十字: every star splits with a crack
+        sound.play('firework-split', { ...o, gain: 0.95 * k * rnd(0.85, 1.05), rate: rnd(0.9, 1.12) });
+        break;
+      default: // stars that crackle as they burn out (菊+crackle, 柳+crackle ...)
+        sound.play('firework-crackle', { ...o, gain: 0.8 * k * rnd(0.85, 1.05), rate: rnd(0.92, 1.08) });
+    }
   });
 }
+
+// ---------- the pegasus' hooves ----------
+// pegasus-hoof holds HOOF_N strikes HOOF_STEP s apart (music/engine/sfx.mjs); one is played per
+// footfall. animals.js reports footfalls with onHoof(cb), cb({ leg, position, strength }); without
+// it the gallop is guessed: four beats (hinds, then fores) and a moment in the air, ~2.25 strides/s,
+// while the horse is on stage (0.5 to 3.5 s into the show, left to right).
+const HOOF_N = 5;
+const HOOF_STEP = 0.5;
+const HOOF_GAIN = 0.32;
+let lastHoof = -1;
+function hoof({ position, strength = 1, delay = 0, pan } = {}) {
+  let k = Math.floor(Math.random() * HOOF_N);
+  if (k === lastHoof) k = (k + 1 + Math.floor(Math.random() * (HOOF_N - 1))) % HOOF_N;
+  lastHoof = k;
+  const d = position ? exp.distanceTo(position) : 18;
+  sound.play('pegasus-hoof', {
+    delay,
+    offset: k * HOOF_STEP,
+    duration: HOOF_STEP,
+    fade: 0.18,
+    gain: HOOF_GAIN * SHOW_FX * Math.min(1.2, Math.max(0.2, Number(strength) || 1)) * Math.min(1.1, Math.pow(18 / Math.max(d, 1), 0.9)) * rnd(0.85, 1.05),
+    rate: rnd(0.94, 1.06),
+    pan: pan ?? (position ? 0.8 * exp.panFor(position) : 0),
+  });
+}
+let hoovesWired = false;
+function hoovesForShow() {
+  const a = exp.animals;
+  if (!a) return;
+  if (typeof a.onHoof === 'function') {
+    if (!hoovesWired) a.onHoof((e) => hoof(e || {}));
+    hoovesWired = true;
+    return;
+  }
+  // no footfall events: a gallop by the clock
+  const P = 1 / 2.25;
+  const beats = [[0, 1], [0.12, 0.85], [0.34, 1], [0.46, 0.8]];
+  for (let t = 0.5; t < 3.45; t += P) {
+    for (const [ph, st] of beats) {
+      const at = t + ph * P;
+      if (at > 3.5) break;
+      const u = (at - 0.5) / 3;
+      hoof({ delay: at, strength: st, pan: -0.75 + 1.5 * u });
+    }
+  }
+}
+
 exp.on('fireworksready', (fw) => {
   wireFireworkSound(fw);
   fw.bindDimmer(exp.u.u_treeDim); // lights down for the countdown
@@ -270,12 +424,14 @@ async function fireworkShow() {
   }
   box.replaceChildren();
   body.classList.remove('counting');
-  sound.play('firecracker-string', { gain: 0.45 * SHOW_FX, pan: -0.3, delay: 0.2 });
+  // (the firecracker string greets the 新春快乐 burst now, see wireFireworkSound: at the start it
+  // ran under the pegasus and was heard as cramped hoofbeats)
   // The sky spells the page title; long titles fall back to the default greeting.
   const title = card.title.trim();
   const text = title && [...title].length <= 6 ? title : DEFAULT_CARD.title;
   const duration = fw.playShow({ text });
   exp.animals?.playShow?.();
+  hoovesForShow();
   // Follow the show's own clock, which stops with the tab; the visible-time cap is only a safety net.
   await sleep(4000);
   let waited = 4;
@@ -602,6 +758,18 @@ for (const [key, , id] of PARTS) {
     saveCard();
   });
 }
+// 星名: names of the stars and constellations on the sky (starnames.js), off by default
+const tgStars = $('tg-stars');
+const showStars = (on) => {
+  exp.starNames.setOn(on);
+  tgStars.setAttribute('aria-pressed', String(on));
+  tgStars.textContent = on ? '显示' : '隐藏';
+};
+showStars(store.get('glt.stars') === '1' || params.has('stars'));
+tgStars.addEventListener('click', () => {
+  showStars(!exp.starNames.on);
+  store.set('glt.stars', exp.starNames.on ? '1' : '0');
+});
 const letterChanged = () => {
   card.to = clean(inTo.value, 20);
   card.lines = inLetter.value.split('\n').slice(0, 10).map((l) => clean(l, 24));

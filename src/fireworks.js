@@ -61,6 +61,26 @@ const ROCKET_DUST = [2.2, 1.3, 0.5];
 const CRACKLE_WHITE = [3.0, 2.75, 2.3];
 const TEXT_GOLD = [2.35, 1.6, 0.74];
 const TEXT_WHITE = [2.3, 2.02, 1.6];
+// gilded glyph sparks: warm-white at ignition, a red-gold ember as they fall and burn out
+const TEXT_HOT = [1.0, 0.93, 0.8];
+const TEXT_EMBER = [1.0, 0.36, 0.08];
+
+// Ignition white and burnt-out ember of the sky text for a theme. The gilded set keeps its warm
+// white and red-gold ember; any other theme tints both from its own text colours, so the text
+// never turns gold-brown as it falls.
+function textTone(colA, colB, warm) {
+  if (warm) return [TEXT_HOT, TEXT_EMBER];
+  const mb = Math.max(...colB) || 1;
+  const hot = colB.map((v) => 0.55 + 0.45 * (v / mb));
+  const hm = Math.max(...hot);
+  // ember: the main colour, deeper and more saturated, at the brightness of the gilded ember
+  // (the shader scales it by the spark's own brightness)
+  const lo = Math.min(...colA);
+  const e = colA.map((v) => Math.max(0, v - 0.6 * lo));
+  const el = (e[0] + e[1] + e[2]) / 3 || 1;
+  const gl = (TEXT_EMBER[0] + TEXT_EMBER[1] + TEXT_EMBER[2]) / 3;
+  return [hot.map((v) => v / hm), e.map((v) => (v / el) * gl * 1.1)];
+}
 
 // Random shells (a tap on the sky, the far-off ambient ones): every type, never the same look twice
 // in a row (see _randomType).
@@ -221,6 +241,10 @@ export class Fireworks {
       u_g: { value: GRAVITY },
       u_gain: { value: 1 },
       u_px: { value: new THREE.Vector4() },
+      u_txA: { value: new THREE.Vector3(...TEXT_GOLD) },
+      u_txB: { value: new THREE.Vector3(...TEXT_WHITE) },
+      u_txHot: { value: new THREE.Vector3(...TEXT_HOT) },
+      u_txEmber: { value: new THREE.Vector3(...TEXT_EMBER) },
     };
     this.material = new THREE.ShaderMaterial({
       uniforms: this.uniforms,
@@ -303,7 +327,38 @@ export class Fireworks {
       this.tone = { ...TONE, ...(t?.fireworkTone || {}) };
       const tc = t?.textColors;
       this.textColors = tc?.length >= 2 ? [tc[0].slice(), tc[1].slice()] : [TEXT_GOLD, TEXT_WHITE];
+      this._textWarm = !t || t.id === 'gilded';
+      this._applyTextColors();
     }
+  }
+
+  // Push the theme's text colours to the shaders: glyph sparks already in the sky (themed ones
+  // are coloured from these uniforms), the countdown numerals and the burst of 一 follow a theme
+  // change at whatever stage they are, easing over about half a second like the tree.
+  _applyTextColors() {
+    const [a, b] = this.textColors;
+    const [hot, ember] = textTone(a, b, this._textWarm !== false);
+    this._txGoal = [a, b, hot, ember].map((c) => new THREE.Vector3(...c));
+    this._cdCol = this._cdExplicit ? this._cdCol : a;
+  }
+
+  _easeTextColors(dt) {
+    const G = this._txGoal;
+    if (!G) return;
+    const U = this.uniforms;
+    const k = dt > 0 ? 1 - Math.exp(-dt * 7) : 1;
+    const list = [U.u_txA.value, U.u_txB.value, U.u_txHot.value, U.u_txEmber.value];
+    let done = true;
+    list.forEach((v, i) => {
+      v.lerp(G[i], k);
+      if (v.distanceToSquared(G[i]) > 1e-6) done = false;
+      else v.copy(G[i]);
+    });
+    if (this._cd && !this._cdExplicit) {
+      this._cd.uniforms.u_colA.value.copy(U.u_txA.value);
+      this._cd.uniforms.u_colB.value.copy(U.u_txB.value);
+    }
+    if (done) this._txGoal = null;
   }
 
   setAmbient(on) {
@@ -323,6 +378,7 @@ export class Fireworks {
 
   update(time, camera, pixelScale) {
     if (this._epoch === null) this._epoch = time;
+    if (this._txGoal) this._easeTextColors(Math.min(0.1, time - this.now));
     this.now = time;
     if (camera) {
       this._camera = camera;
@@ -453,7 +509,7 @@ export class Fireworks {
     }
     const dist = centre.distanceTo(camPos);
     // width / height (world units) are added once the glyphs are laid out, below
-    const burstInfo = { position: centre.clone(), type: 'text', scale: 1, delay: tBurst - this.now, distance: dist };
+    const burstInfo = { position: centre.clone(), type: 'text', scale: 1, delay: tBurst - this.now, distance: dist, fallAt: TEXT_FLY + TEXT_HOLD, life: TEXT_FLY + TEXT_HOLD + 0.45 + TEXT_FALL };
     this._fire('burst', burstInfo);
     this._flush();
 
@@ -475,6 +531,8 @@ export class Fireworks {
     const size = clamp(spacing * 0.85, 0.03, 0.07);
     const colA = opts.colors?.[0] ? this._toColor(opts.colors[0]) : this.textColors[0];
     const colB = opts.colors?.[1] ? this._toColor(opts.colors[1]) : this.textColors[1];
+    // sparks in the theme's own text colours are coloured on the GPU (see _applyTextColors)
+    const themed = !opts.colors?.[0] && !opts.colors?.[1];
     const gain = opts.gain ?? 1;
     const halfW = (g.wPx * s) / 2;
     const r = this._rand;
@@ -492,9 +550,15 @@ export class Fireworks {
       S.vz = centre.z + right.z * u + up.z * v;
       S.k = 1.25;
       const m = 0.38 + 0.4 * r() + 0.1 * (v / height);
-      S.r = (colA[0] + (colB[0] - colA[0]) * m) * gain;
-      S.g = (colA[1] + (colB[1] - colA[1]) * m) * gain;
-      S.b = (colA[2] + (colB[2] - colA[2]) * m) * gain;
+      if (themed) {
+        S.r = m;
+        S.g = gain;
+        S.b = -1;
+      } else {
+        S.r = (colA[0] + (colB[0] - colA[0]) * m) * gain;
+        S.g = (colA[1] + (colB[1] - colA[1]) * m) * gain;
+        S.b = (colA[2] + (colB[2] - colA[2]) * m) * gain;
+      }
       const hold = TEXT_HOLD + 0.22 * r() + 0.22 * (u / halfW + 1) * 0.5;
       S.life = TEXT_FLY + hold + TEXT_FALL * (0.85 + 0.15 * r());
       S.trail = 0.06;
@@ -527,6 +591,7 @@ export class Fireworks {
     const colA = opts.colors?.[0] ? this._toColor(opts.colors[0]) : this.textColors[0];
     const colB = opts.colors?.[1] ? this._toColor(opts.colors[1]) : this.textColors[1];
     this._cdCol = colA;
+    this._cdExplicit = !!(opts.colors?.[0] || opts.colors?.[1]);
     cd.uniforms.u_colA.value.set(...colA);
     cd.uniforms.u_colB.value.set(...colB);
     this._cdDist = opts.distance || 0;
@@ -1166,9 +1231,9 @@ export class Fireworks {
         life = this._peony(c);
     }
     const distance = pos.distanceTo(this._camPos);
-    this._fire('burst', { position: pos.clone(), type, scale: o.scale, delay: o.delay, distance, ambient: !!o.ambient });
+    this._fire('burst', { position: pos.clone(), type, scale: o.scale, delay: o.delay, distance, ambient: !!o.ambient, life, crackle: !!o.crackle });
     if (c.crackleAt < Infinity) {
-      this._fire('crackle', { position: pos.clone(), delay: o.delay + c.crackleAt, distance, ambient: !!o.ambient });
+      this._fire('crackle', { position: pos.clone(), delay: o.delay + c.crackleAt, distance, ambient: !!o.ambient, type, scale: o.scale, life: life - c.crackleAt });
     }
     return { life };
   }
@@ -1910,8 +1975,10 @@ export class Fireworks {
       u_scale: { value: 3 },
       u_size: { value: 0.05 },
       u_gl: { value: 1 },
-      u_colA: { value: new THREE.Vector3(...TEXT_GOLD) },
-      u_colB: { value: new THREE.Vector3(...TEXT_WHITE) },
+      u_colA: { value: new THREE.Vector3(...this.textColors[0]) },
+      u_colB: { value: new THREE.Vector3(...this.textColors[1]) },
+      u_txHot: U.u_txHot,
+      u_txEmber: U.u_txEmber,
       u_dens: { value: new THREE.Vector3(...dens) },
     };
     const material = new THREE.ShaderMaterial({

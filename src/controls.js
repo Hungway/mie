@@ -11,6 +11,15 @@
 // and an upright drag must keep pushing up past it for LOOK_PULL of the screen height, against a
 // slight give, before the gaze starts to lift; let go earlier and it springs back. Inertia and
 // pinching never lift the gaze.
+//
+// Once looking up, a new drag grabs the sky: the stars follow the finger both ways at once (finger
+// down lifts the gaze further, finger up brings it back down to the tree, sideways turns the sky
+// with the finger). Back at the knee the drag stops at the default view and look mode ends. The
+// drag that switched look mode on keeps its own direction until it lets go.
+//
+// Taps are judged per finger: a finger that comes up within TAP_MS and never strayed TAP_PX from
+// where it went down is a tap at its own place, however many other fingers are down (so several
+// fingers tapping together give several taps). A moving finger (turning, pinching) never taps.
 import { clamp } from './util.js';
 
 const PITCH_MAX = 0.75;
@@ -24,6 +33,9 @@ const LOCK_SURE_PX = 48; // until then a drag judged upright may still turn out 
 const UPRIGHT = 1.5; // |dy| > UPRIGHT * |dx| locks a drag as upright (about 56° or steeper)
 const LOOK_PULL = 0.28; // push past the knee, as a share of the screen height, to start looking up
 const GIVE = 0.05; // how far (radians) the pitch yields past the knee while pushing
+const GRAB = 1.0; // grabbing the sky: radians of gaze per screen height of drag (about 1.4x the view)
+const TAP_MS = 250;
+const TAP_PX = 10;
 
 export class Orbit {
   // toView maps screen coordinates to the page's own frame (the page may be drawn turned a quarter).
@@ -44,27 +56,30 @@ export class Orbit {
     this.pointers = new Map();
     this.pinchStart = 0;
     this.zoomStart = 1;
-    this.down = null;
+    this.taps = new Map(); // pointer id -> { x, y, t, far } for the tap test
     this.lookMode = false; // the gaze may go below the knee (looking up at the sky)
-    this.drag = null; // the current one-finger drag: { sx, sy, lock: 'h' | 'v' | null, pull, mayLook }
+    this.drag = null; // the current one-finger drag: { sx, sy, lock: 'h' | 'v' | null, pull, mayLook, grab }
     this._bind();
   }
 
   _bind() {
     const el = this.dom;
     el.addEventListener('pointerdown', (e) => {
-      el.setPointerCapture?.(e.pointerId);
+      try {
+        el.setPointerCapture?.(e.pointerId);
+      } catch {
+        // a pointer the browser no longer knows (synthetic test events): nothing to capture
+      }
       const [x, y] = this.toView(e.clientX, e.clientY);
       this.pointers.set(e.pointerId, { x, y });
+      this.taps.set(e.pointerId, { x, y, t: performance.now(), far: false });
       if (this.pointers.size === 1) {
-        this.down = { x, y, t: performance.now(), moved: 0 };
-        this.drag = { sx: x, sy: y, lock: null, pull: 0, mayLook: true };
+        this.drag = { sx: x, sy: y, lock: null, pull: 0, mayLook: true, grab: this.lookMode };
         this.vAz = 0;
         this.vEl = 0;
-      } else if (this.pointers.size === 2) {
-        this.pinchStart = this._pinchDist();
-        this.zoomStart = this.zoom;
-        this.down = null;
+      } else {
+        // two fingers or more: the first two pinch, the rest are only watched for taps
+        this._startPinch();
         this._endDrag();
       }
       this.idle = 0;
@@ -77,20 +92,31 @@ export class Orbit {
       const dy = y - prev.y;
       prev.x = x;
       prev.y = y;
-      if (this.pointers.size === 2) {
+      const tap = this.taps.get(e.pointerId);
+      if (tap && !tap.far && Math.hypot(x - tap.x, y - tap.y) > TAP_PX) tap.far = true;
+      if (this.pointers.size >= 2) {
         const d = this._pinchDist();
         if (this.pinchStart > 0) this.zoom = clamp(this.zoomStart * (this.pinchStart / d), 0.55, 1.8);
         return;
       }
-      if (this.down) this.down.moved += Math.abs(dx) + Math.abs(dy);
       // the finger left over from a pinch starts a fresh drag that may not lift the gaze
-      const g = (this.drag ||= { sx: x - dx, sy: y - dy, lock: null, pull: 0, mayLook: false });
+      const g = (this.drag ||= { sx: x - dx, sy: y - dy, lock: null, pull: 0, mayLook: false, grab: this.lookMode });
       this.idle = 0;
       let mx = dx;
       let my = dy;
       const tx = x - g.sx;
       const ty = y - g.sy;
       const travel = Math.hypot(tx, ty);
+      if (g.grab) {
+        if (!g.lock) {
+          if (travel < LOCK_PX) return;
+          mx = tx;
+          my = ty;
+          g.lock = 'grab';
+        }
+        this._grabSky(mx, my);
+        return;
+      }
       if (!g.lock) {
         if (travel < LOCK_PX) return;
         // the travel that decided the lock is applied now, so the drag does not lag
@@ -114,15 +140,14 @@ export class Orbit {
       this._dragPitch(g, my, this.vEl);
     });
     const up = (e) => {
-      if (this.down && this.pointers.size === 1 && this.down.moved < 8 && performance.now() - this.down.t < 450) {
-        this.onTap?.(...this.toView(e.clientX, e.clientY));
-      }
+      if (!this.pointers.has(e.pointerId)) return; // a press the page kept for itself (main.js)
+      const tap = this.taps.get(e.pointerId);
+      this.taps.delete(e.pointerId);
       this.pointers.delete(e.pointerId);
-      if (this.pointers.size < 2) this.pinchStart = 0;
-      if (this.pointers.size === 0) {
-        this.down = null;
-        this._endDrag();
-      }
+      if (e.type === 'pointerup' && tap && !tap.far && performance.now() - tap.t < TAP_MS) this.onTap?.(tap.x, tap.y);
+      if (this.pointers.size >= 2) this._startPinch();
+      else this.pinchStart = 0;
+      if (this.pointers.size === 0) this._endDrag();
     };
     el.addEventListener('pointerup', up);
     el.addEventListener('pointercancel', up);
@@ -166,6 +191,27 @@ export class Orbit {
     this.pitch = PITCH_KNEE - GIVE * (1 - Math.exp(-g.pull / (need * 0.5)));
   }
 
+  // A drag that grabs the sky (look mode): the stars under the finger move with it. Sideways, the
+  // turn is widened by the gaze's altitude, so stars high up keep up with the finger too. Down to
+  // the knee ends look mode; the drag then rests at the default view.
+  _grabSky(mx, my) {
+    const r = GRAB / Math.max(1, this._viewH());
+    const alt = this.look + this.elevation;
+    this.vAz = (mx * r) / Math.max(0.4, Math.cos(alt));
+    this.azimuth += this.vAz;
+    this.vEl = -my * r;
+    const next = clamp(this.pitch + this.vEl, PITCH_MIN, Math.max(this.pitch, PITCH_HOME));
+    this.vEl = next - this.pitch;
+    this.pitch = next;
+    this.lookMode = this.pitch < PITCH_KNEE;
+    if (!this.lookMode) this.vEl = 0;
+  }
+
+  _startPinch() {
+    this.pinchStart = this._pinchDist();
+    this.zoomStart = this.zoom;
+  }
+
   // Height of the page's own frame in pixels (toView may turn the page a quarter).
   _viewH() {
     const [, y0] = this.toView(0, 0);
@@ -191,7 +237,11 @@ export class Orbit {
       const lo = this.lookMode ? PITCH_MIN : Math.min(PITCH_KNEE, this.pitch);
       this.pitch = clamp(this.pitch + this.vEl, lo, PITCH_MAX);
       if (this.pitch <= lo && this.vEl < 0) this.vEl = 0;
-      if (this.lookMode && this.pitch >= PITCH_KNEE) this.lookMode = false;
+      if (this.lookMode && this.pitch >= PITCH_KNEE) {
+        // flung back down to the tree: stop there
+        this.lookMode = false;
+        this.vEl = 0;
+      }
       // a push that fell short of looking up springs back to the knee
       if (!this.lookMode && this.pitch < PITCH_KNEE) this.pitch += (PITCH_KNEE - this.pitch) * (1 - Math.exp(-dt * 9));
       const damp = Math.exp(-dt * 3.5);

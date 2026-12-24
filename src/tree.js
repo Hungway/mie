@@ -7,6 +7,10 @@ export const CROWN = { cy: 6.4, rx: 5.3, ry: 3.4 };
 export const GROUPS = 6; // lantern colour groups (themes.js lanTop / lanBot)
 export const SHAPE = { ROUND: 0, OVAL: 1, TALL: 2, BELL: 3 };
 export const GLYPHS = '福春安喜吉和乐宁';
+// One personal lantern: the cream 冬瓜灯 nearest `at` (front of the lower crown, right of the trunk
+// in the default view) is written top to bottom with `text` (experience.js _initGlyphs; ♡ is
+// drawn as a small vector heart, never from a font). `glyph` is its slot in the lantern data.
+export const NOTE = { at: [2.45, 4.98, 3.45], text: '阿蔡♡沁沁', glyph: 8 };
 
 const UP = new Vector3(0, 1, 0);
 const X = new Vector3(1, 0, 0);
@@ -370,6 +374,20 @@ export function generateTree({ seed = 2027, density = 1, lanternCount = 84 } = {
     const shape = pickWeighted(rng, SHAPE_BY_GROUP[group]);
     const glyph = shape <= SHAPE.OVAL && group !== 4 && group !== 2 && rng.chance(0.3) ? rng.int(GLYPHS.length) : -1;
     lanterns.push({ hang: c.hang, center, S, L, path: c.path, group, shape, glyph, I: (S / 0.86) ** 2 });
+  }
+  // the personal lantern (NOTE): a tall cream one, whatever the density
+  let note = null;
+  let noteD = Infinity;
+  const noteAt = new Vector3(...NOTE.at);
+  for (const l of lanterns) {
+    const d = l.center.distanceToSquared(noteAt);
+    if (d < noteD) [note, noteD] = [l, d];
+  }
+  if (note) {
+    // a little larger than it was drawn, so the writing can be made out; it hangs from the same point
+    const S = Math.max(note.S, 1.28);
+    note.center.y -= 0.49 * (S - note.S);
+    Object.assign(note, { shape: SHAPE.TALL, group: 3, glyph: NOTE.glyph, S, I: (S / 0.86) ** 2 });
   }
   // Light the lanterns from the bottom of the tree upwards.
   const order = lanterns.map((l, i) => ({ i, k: l.center.y + rng.range(-0.8, 0.8) })).sort((a, b) => a.k - b.k);

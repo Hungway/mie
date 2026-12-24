@@ -5,19 +5,42 @@
   <meta name="robots" content="noindex, nofollow">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#05070e" />
+  <!-- written by tools/stamp-version.mjs at deploy; sw.js compares it with its own build -->
+  <meta name="glt-build" content="aa9b1accac" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>火树银花 · 星河灯树</title>
   <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
-  <link rel="preload" href="./fonts/notoserif600-core.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="preload" href="./fonts/wenkai-core.woff2" as="font" type="font/woff2" crossorigin />
+  <!-- only the few glyphs the intro shows; the other subsets come after the scripts (main.js) -->
+  <link rel="preload" href="./fonts/wenkai-first.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="./fonts/notoserif600-first.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="preload" href="./fonts/notoserif400-fixed.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="stylesheet" href="./fonts/fonts.css" />
   <link rel="stylesheet" href="./style.css" />
   <link rel="stylesheet" href="./music.css" />
+  <!-- the module graph is listed here so it downloads in parallel instead of one import level
+       at a time (main -> experience -> three.module -> three.core); keep it in step with the static
+       imports of src/main.js (tools/stamp-version.mjs checks). Fireworks, the horse and goat and the
+       music panel are dynamic imports and load after the first frame. -->
   <script type="importmap">
-    { "imports": { "three": "./vendor/three.module.js" } }
+    { "imports": { "three": "./vendor/three.module.min.js" } }
   </script>
+  <link rel="modulepreload" href="./vendor/three.core.min.js" />
+  <link rel="modulepreload" href="./vendor/three.module.min.js" />
+  <link rel="modulepreload" href="./src/main.js" />
+  <link rel="modulepreload" href="./src/experience.js" />
+  <link rel="modulepreload" href="./src/themes.js" />
+  <link rel="modulepreload" href="./src/audio.js" />
+  <link rel="modulepreload" href="./src/tree.js" />
+  <link rel="modulepreload" href="./src/scenery.js" />
+  <link rel="modulepreload" href="./src/meteors.js" />
+  <link rel="modulepreload" href="./src/starnames.js" />
+  <link rel="modulepreload" href="./src/post.js" />
+  <link rel="modulepreload" href="./src/controls.js" />
+  <link rel="modulepreload" href="./src/shaders.js" />
+  <link rel="modulepreload" href="./src/util.js" />
+  <link rel="modulepreload" href="./src/load.js" />
   <script type="module" src="./src/main.js"></script>
 </head>
 <body>
@@ -72,6 +95,10 @@
       <button id="btn-replay" class="chip" type="button">重播开场</button>
       <button id="btn-full" class="chip" type="button">全屏</button>
       <button id="btn-turn" class="chip only-phone" type="button" aria-pressed="false">横屏</button>
+    </div>
+    <div class="field-head">
+      <span class="panel-label">星名</span>
+      <button id="tg-stars" class="toggle" type="button" aria-pressed="false">隐藏</button>
     </div>
     <div class="panel-sep" aria-hidden="true"></div>
     <div class="field">

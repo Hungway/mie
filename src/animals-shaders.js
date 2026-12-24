@@ -28,7 +28,7 @@ uniform float u_sizeBoost;
 uniform vec3 u_col[5];  // body, rim, hair (mane / tail / beard), accent (hooves), horn
 uniform vec4 u_bone[NB];
 uniform vec4 u_state;  // x visibility, y hair flutter, z dissolve progress (0 = whole), w world units per rig unit
-uniform vec4 u_dis;    // dissolve: x rear of the body, y length (rig units), z time since start, -
+uniform vec4 u_dis;    // dissolve: x rear of the body, y length (rig units), z time since start; w stride phase (horse)
 
 attribute vec4 aSkin;  // bone a, bone b, weight of b, role (0 body, 1 rim, 2 hair, 3 horn, 4 eye, 5 hoof)
 attribute vec4 aInfo;  // size (rig units), gain, random, flutter weight
@@ -54,6 +54,9 @@ void main() {
     p.y += fl * sin(ph);
     p.x += fl * 0.45 * cos(ph * 0.83 + 1.3);
     p.z += fl * 0.7 * sin(ph * 0.71 + rnd * 6.28);
+    // follow-through of the gallop (u_dis.w: stride phase + 2 pi, 0 = none): the hair lags the
+    // body's rise and fall, later towards its ends, so mane and tail swing after each bound
+    if (u_dis.w > 0.0) p.y += fl * 1.3 * cos(u_dis.w - 6.0 - 32.0 * aInfo.w);
   }
 
   float gain = aInfo.y;
