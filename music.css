@@ -1,0 +1,211 @@
+/* ---------- music popover (src/music-ui.js), styled like .panel in style.css ---------- */
+.music-pop {
+  position: fixed;
+  top: calc(66px + var(--safe-top));
+  right: 16px;
+  width: 300px;
+  max-height: calc(100vh - 82px - var(--safe-top));
+  overflow-y: auto;
+  padding: 14px;
+  border-radius: 14px;
+  background: rgba(10, 12, 22, 0.72);
+  border: 1px solid var(--ui-soft);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  color: var(--ui);
+  z-index: 5;
+  display: grid;
+  gap: 12px;
+  touch-action: manipulation;
+  transition: opacity 0.2s ease, transform 0.2s ease, visibility 0s linear 0s;
+}
+.music-pop.hidden {
+  opacity: 0;
+  transform: translateY(-6px);
+  pointer-events: none;
+  visibility: hidden;
+  transition: opacity 0.2s ease, transform 0.2s ease, visibility 0s linear 0.2s;
+}
+
+/* header: 配乐 and the piece that plays */
+.mp-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-height: 22px;
+}
+.mp-label { font-size: 13px; color: rgba(242, 214, 165, 0.7); }
+.mp-now {
+  font-family: 'Noto Serif SC', 'Songti SC', 'STSong', serif;
+  font-weight: 600;
+  font-size: 15px;
+  letter-spacing: 0.14em;
+  color: var(--ui);
+  text-shadow: 0 0 10px rgba(255, 190, 110, 0.25);
+}
+.mp-eq {
+  margin-left: auto;
+  align-self: center;
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 11px;
+}
+.mp-eq i {
+  width: 2px;
+  height: 100%;
+  border-radius: 1px;
+  background: var(--ui);
+  opacity: 0.45;
+  transform-origin: 50% 100%;
+  transform: scaleY(0.28);
+}
+.music-pop.playing .mp-eq i { opacity: 0.8; animation: mp-eq 0.9s ease-in-out infinite alternate; }
+.music-pop.playing .mp-eq i:nth-child(2) { animation-duration: 0.7s; animation-delay: -0.35s; }
+.music-pop.playing .mp-eq i:nth-child(3) { animation-duration: 1.15s; animation-delay: -0.6s; }
+@keyframes mp-eq {
+  from { transform: scaleY(0.25); }
+  to { transform: scaleY(1); }
+}
+
+/* the four pieces */
+.mp-tracks {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.music-pop .chip { backdrop-filter: none; -webkit-backdrop-filter: none; } /* the popover blurs already */
+.mp-track {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0 10px;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+.mp-tag {
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: rgba(242, 214, 165, 0.8);
+}
+.mp-tag:empty { display: none; }
+.mp-track.missing { opacity: 0.42; cursor: default; }
+.mp-track.missing:hover { background: var(--ink); border-color: var(--ui-soft); }
+.mp-track.loading::after {
+  content: '';
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(242, 210, 155, 0.28);
+  border-top-color: var(--ui);
+  animation: mp-spin 0.75s linear infinite;
+}
+@keyframes mp-spin { to { transform: rotate(360deg); } }
+
+.mp-sep { height: 1px; background: var(--ui-soft); margin: 2px 0; }
+
+/* volume sliders */
+.mp-sliders { display: grid; gap: 4px; }
+.mp-row {
+  display: grid;
+  grid-template-columns: auto 1fr 2.6em;
+  align-items: center;
+  gap: 12px;
+}
+.mp-name { font-size: 13px; color: rgba(242, 214, 165, 0.7); }
+.mp-val {
+  font-size: 12.5px;
+  text-align: right;
+  color: var(--ui);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A thin 3px line, gold up to the knob. The knob is 16px; its box (--tb) is larger so it is easy to
+   grab, and the line is shortened by the same amount so the knob still meets its ends. */
+.mp-range {
+  --p: 0.9; /* value 0..1, set by music-ui.js */
+  --tb: 24px;
+  --hit: 28px;
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: var(--hit);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background:
+    linear-gradient(90deg, var(--ui) 0 calc(8px + var(--p) * (100% - 16px)), rgba(242, 210, 155, 0.25) 0)
+    center / calc(100% - var(--tb) + 16px) 3px no-repeat;
+  outline: none;
+  cursor: pointer;
+}
+.mp-range::-webkit-slider-runnable-track { height: var(--hit); background: transparent; border: 0; }
+.mp-range::-moz-range-track { height: var(--hit); background: transparent; border: 0; }
+.mp-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: var(--tb);
+  height: var(--tb);
+  margin-top: calc((var(--hit) - var(--tb)) / 2);
+  border: 0;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle, #f6dcaa 0 7.3px, rgba(246, 220, 170, 0) 8.3px),
+    radial-gradient(circle, rgba(255, 196, 120, 0.42) 0 6px, rgba(255, 196, 120, 0) 12px);
+}
+.mp-range::-moz-range-thumb {
+  width: var(--tb);
+  height: var(--tb);
+  border: 0;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle, #f6dcaa 0 7.3px, rgba(246, 220, 170, 0) 8.3px),
+    radial-gradient(circle, rgba(255, 196, 120, 0.42) 0 6px, rgba(255, 196, 120, 0) 12px);
+}
+.mp-range:active::-webkit-slider-thumb {
+  background:
+    radial-gradient(circle, #fff0d2 0 7.3px, rgba(255, 240, 210, 0) 8.3px),
+    radial-gradient(circle, rgba(255, 196, 120, 0.6) 0 7px, rgba(255, 196, 120, 0) 13px);
+}
+.mp-range:active::-moz-range-thumb {
+  background:
+    radial-gradient(circle, #fff0d2 0 7.3px, rgba(255, 240, 210, 0) 8.3px),
+    radial-gradient(circle, rgba(255, 196, 120, 0.6) 0 7px, rgba(255, 196, 120, 0) 13px);
+}
+.mp-range:focus-visible { outline: 1px solid rgba(242, 210, 155, 0.45); outline-offset: 2px; }
+
+/* the music button: lit while the popover is open, slashed while the music is at 0 */
+.round[aria-expanded='true'] { border-color: rgba(242, 210, 155, 0.6); box-shadow: 0 0 14px rgba(242, 190, 120, 0.25); }
+.round.muted { position: relative; }
+.round.muted svg { opacity: 0.6; }
+.round.muted::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 1.6px;
+  height: 20px;
+  margin: -10px 0 0 -0.8px;
+  border-radius: 1px;
+  background: currentColor;
+  box-shadow: 0 0 0 1.5px rgba(10, 12, 22, 0.85);
+  transform: rotate(-45deg);
+  pointer-events: none;
+}
+
+@media (max-aspect-ratio: 4/5) {
+  .music-pop { width: calc(100vw - 32px); max-width: 340px; }
+}
+/* fingers: a bigger box to grab the knob by, and a taller row to land on */
+@media (pointer: coarse) {
+  .mp-range { --tb: 36px; --hit: 40px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .music-pop.playing .mp-eq i,
+  .mp-track.loading::after { animation: none; }
+}

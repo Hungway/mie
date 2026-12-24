@@ -1,0 +1,450 @@
+:root {
+  --ui: #f2d29b;
+  --ui-soft: rgba(242, 210, 155, 0.22);
+  --ink: rgba(10, 12, 22, 0.58);
+  --text: #f4e6cf;
+  --seal: #a8352a;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #04060c;
+  color: var(--text);
+  font-family: 'LXGW WenKai', 'Kaiti SC', 'STKaiti', 'PingFang SC', serif;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+}
+
+#scene {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  touch-action: none;
+  outline: none;
+}
+
+/* ---------- title ---------- */
+.title-block {
+  position: fixed;
+  left: 7.2vw;
+  top: calc(13vh + var(--safe-top));
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  pointer-events: none;
+}
+.greeting {
+  margin: 0 -0.26em 0 0;
+  font-family: 'Noto Serif SC', 'Songti SC', 'STSong', serif;
+  font-weight: 600;
+  font-size: calc(clamp(38px, 4.4vw, 64px) * var(--title-k, 1));
+  line-height: 1.1;
+  letter-spacing: 0.26em;
+  white-space: nowrap;
+  background: linear-gradient(180deg, #fff6df 0%, #f4d595 46%, #cf9650 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  position: relative;
+  clip-path: inset(-60% 100% -60% -14%);
+  opacity: 0;
+  transition: clip-path 1.9s cubic-bezier(0.5, 0, 0.2, 1), opacity 0.8s ease;
+}
+.seal {
+  margin-top: 0.12em;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  width: 26px;
+  height: 50px;
+  border-radius: 3px;
+  background: var(--seal);
+  color: #f9e7d8;
+  font-family: 'Noto Serif SC', 'Songti SC', serif;
+  font-weight: 600;
+  font-size: 15px;
+  line-height: 1.12;
+  box-shadow: inset 0 0 0 1.5px rgba(255, 228, 210, 0.32), 0 0 18px rgba(190, 60, 40, 0.25);
+  transform: rotate(-4deg) scale(1.5);
+  opacity: 0;
+  transition: transform 0.45s cubic-bezier(0.3, 1.6, 0.5, 1), opacity 0.3s ease;
+  transition-delay: 1.5s;
+}
+
+.poem span { display: block; }
+.poem span + span { margin-right: 12px; }
+.poem {
+  position: fixed;
+  left: calc(7.2vw + 6px);
+  top: calc(13vh + clamp(38px, 4.4vw, 64px) * 1.1 + 40px + var(--safe-top));
+  writing-mode: vertical-rl;
+  font-family: 'Noto Serif SC', 'Songti SC', serif;
+  font-size: 15px;
+  letter-spacing: 0.55em;
+  color: rgba(242, 214, 165, 0.6);
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity 1.6s ease 1.2s, transform 1.6s ease 1.2s;
+  pointer-events: none;
+}
+
+.greeting::before {
+  content: attr(data-text);
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  color: transparent;
+  text-shadow: 0 0 12px rgba(255, 196, 120, 0.42), 0 0 34px rgba(255, 150, 90, 0.2);
+}
+body.revealed .greeting { clip-path: inset(-60% -14% -60% -14%); opacity: 1; }
+body.revealed .seal { transform: rotate(-4deg) scale(1); opacity: 0.94; }
+body.revealed .poem { opacity: 1; transform: none; }
+
+/* ---------- letter ---------- */
+.letter {
+  position: fixed;
+  right: 4.2vw;
+  top: 29vh;
+  width: max-content;
+  max-width: 32vw;
+  font-size: 19px;
+  line-height: 2.05;
+  letter-spacing: 0.06em;
+  color: var(--text);
+  text-shadow: 0 0 12px rgba(255, 180, 110, 0.22);
+  pointer-events: none;
+  transition: opacity 0.35s ease;
+}
+/* the settings panel or the music popover is open */
+body.panel-open .letter { opacity: 0; }
+.letter-to {
+  color: var(--ui);
+  font-size: 0.92em;
+  min-height: 2.05em;
+}
+.letter-lines div { min-height: 2.05em; white-space: pre; }
+.caret::after {
+  content: '';
+  display: inline-block;
+  width: 1.5px;
+  height: 1em;
+  margin-left: 3px;
+  vertical-align: -0.12em;
+  background: var(--ui);
+  animation: blink 1s steps(1) infinite;
+}
+@keyframes blink { 50% { opacity: 0; } }
+
+/* ---------- top-right buttons: solid enough to find at a glance, still gold on night ---------- */
+.top-right {
+  position: fixed;
+  top: calc(16px + var(--safe-top));
+  right: 16px;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  z-index: 5;
+}
+.pill, .round {
+  height: 40px;
+  padding: 0;
+  font: 600 15px/1 'Noto Serif SC', 'Songti SC', serif;
+  color: #f8e5c0;
+  background: rgba(14, 16, 26, 0.62);
+  border: 1px solid rgba(242, 210, 155, 0.5);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  cursor: pointer;
+  transition: background 0.2s ease, border-color 0.2s ease, box-shadow 0.25s ease;
+}
+.pill {
+  padding: 0 16px 0 14px;
+  border-radius: 20px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  letter-spacing: 0.08em;
+}
+.round {
+  width: 40px;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+}
+/* pressed or open; scoped to the corner so these win over any later generic button rule */
+.top-right .pill:active, .top-right .round:active,
+.top-right .pill[aria-expanded='true'], .top-right .round[aria-expanded='true'] {
+  background: rgba(14, 16, 26, 0.75);
+  border-color: rgba(242, 210, 155, 0.75);
+}
+.top-right .pill[aria-expanded='true'], .top-right .round[aria-expanded='true'] { box-shadow: 0 0 14px rgba(242, 190, 120, 0.24); }
+/* hover only where there is a real pointer: on phones it would stick after a tap and look open */
+@media (hover: hover) {
+  .top-right .pill:hover, .top-right .round:hover { background: rgba(14, 16, 26, 0.75); border-color: rgba(242, 210, 155, 0.75); }
+}
+.pill:focus-visible, .round:focus-visible { outline: 2px solid rgba(242, 210, 155, 0.75); outline-offset: 2px; }
+.round.busy { color: #fff3d6; border-color: rgba(242, 210, 155, 0.85); box-shadow: 0 0 18px rgba(255, 190, 110, 0.35); }
+
+/* until the music runs, the music button breathes to say there is sound behind it */
+body.music-pending #btn-music { animation: music-call 2.8s ease-in-out infinite; }
+@keyframes music-call {
+  0%, 100% { border-color: rgba(242, 210, 155, 0.5); box-shadow: 0 0 0 rgba(255, 190, 110, 0); }
+  50% { border-color: rgba(255, 226, 180, 0.95); box-shadow: 0 0 18px rgba(255, 190, 110, 0.42), inset 0 0 8px rgba(255, 200, 130, 0.16); }
+}
+@media (prefers-reduced-motion: reduce) {
+  body.music-pending #btn-music { animation: none; border-color: rgba(255, 226, 180, 0.85); box-shadow: 0 0 14px rgba(255, 190, 110, 0.35); }
+}
+
+/* ---------- settings panel ---------- */
+.panel {
+  position: fixed;
+  top: calc(66px + var(--safe-top));
+  right: 16px;
+  z-index: 5;
+  width: 300px;
+  max-height: calc(100vh - 82px - var(--safe-top));
+  max-height: calc(100dvh - 82px - var(--safe-top));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: grid;
+  gap: 11px;
+  padding: 14px;
+  border-radius: 14px;
+  background: rgba(10, 12, 22, 0.74);
+  border: 1px solid var(--ui-soft);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  transition: opacity 0.2s ease, transform 0.2s ease, visibility 0s;
+}
+.panel.hidden {
+  opacity: 0;
+  transform: translateY(-6px);
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.2s ease, transform 0.2s ease, visibility 0s 0.2s;
+}
+.panel-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.panel-label { font-size: 13px; color: rgba(242, 214, 165, 0.7); }
+/* 配色 and 画质 line their controls up on one edge */
+.panel-row > .panel-label { flex: none; width: 34px; }
+.themes { display: flex; gap: 8px; }
+.theme-name { margin-left: 2px; font-size: 12px; letter-spacing: 0.08em; color: rgba(242, 214, 165, 0.5); }
+.swatch {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+  cursor: pointer;
+  padding: 0;
+}
+.swatch.active { border-color: rgba(255, 240, 215, 0.85); }
+
+.chip {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 16px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--ui);
+  background: var(--ink);
+  border: 1px solid var(--ui-soft);
+  cursor: pointer;
+  transition: background 0.2s ease, border-color 0.2s ease;
+}
+@media (hover: hover) {
+  .chip:hover { background: rgba(30, 28, 36, 0.7); border-color: rgba(242, 210, 155, 0.42); }
+}
+.chip.active { background: rgba(242, 210, 155, 0.16); border-color: rgba(242, 210, 155, 0.5); }
+
+/* 画质: 自动 流畅 标准 精细, and a live readout under them */
+.quality-row { align-items: flex-start; }
+.quality-row > .panel-label { line-height: 30px; }
+.quality { display: grid; gap: 5px; }
+.chips { display: flex; gap: 6px; }
+.chips .chip { position: relative; height: 30px; padding: 0 11px; border-radius: 15px; }
+/* under 自动, a small light marks the level being drawn */
+.chip.current::after {
+  content: '';
+  position: absolute;
+  top: 6px;
+  right: 7px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--ui);
+  box-shadow: 0 0 5px var(--ui);
+}
+.readout {
+  min-height: 16px;
+  padding-left: 2px;
+  font-size: 11.5px;
+  line-height: 16px;
+  letter-spacing: 0.04em;
+  color: rgba(242, 214, 165, 0.5);
+  font-variant-numeric: tabular-nums;
+}
+.readout.note { color: var(--ui); }
+
+.credit { margin: 0; font-size: 11px; color: rgba(242, 214, 165, 0.42); }
+
+/* ---------- text fields in the panel ---------- */
+.panel-sep { height: 1px; background: var(--ui-soft); margin: 1px 0; }
+.field { display: grid; gap: 8px; }
+.field-head { display: flex; align-items: center; justify-content: space-between; }
+/* 副标题 and 小标题 share one row */
+.field-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+.field input, .field textarea {
+  width: 100%;
+  font: 14px/1.6 'LXGW WenKai', 'PingFang SC', serif;
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--ui-soft);
+  border-radius: 10px;
+  padding: 7px 10px;
+  outline: none;
+  resize: vertical;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.field input:focus, .field textarea:focus { border-color: rgba(242, 210, 155, 0.55); background: rgba(255, 255, 255, 0.06); }
+.toggle {
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 12px;
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1;
+  color: rgba(242, 214, 165, 0.6);
+  background: transparent;
+  border: 1px solid var(--ui-soft);
+  cursor: pointer;
+}
+.toggle[aria-pressed='true'] { color: var(--ui); background: rgba(242, 210, 155, 0.14); border-color: rgba(242, 210, 155, 0.5); }
+
+/* ---------- hint and brand ---------- */
+.hint {
+  position: fixed;
+  left: 50%;
+  bottom: calc(18px + var(--safe-bottom));
+  transform: translateX(-50%);
+  font-size: 12.5px;
+  letter-spacing: 0.08em;
+  color: rgba(242, 214, 165, 0.55);
+  opacity: 0;
+  transition: opacity 1.2s ease;
+  pointer-events: none;
+  white-space: nowrap;
+}
+body.revealed .hint { opacity: 1; }
+body.hint-off .hint { opacity: 0; }
+
+.brand {
+  position: fixed;
+  right: 18px;
+  bottom: calc(16px + var(--safe-bottom));
+  font-family: 'Noto Serif SC', serif;
+  font-size: 11px;
+  letter-spacing: 0.3em;
+  color: rgba(242, 214, 165, 0.38);
+  pointer-events: none;
+}
+
+/* ---------- phones (portrait) ---------- */
+@media (max-aspect-ratio: 4/5) {
+  .title-block { left: 22px; top: calc(68px + var(--safe-top)); gap: 10px; }
+  .greeting { font-size: calc(36px * var(--title-k, 1)); }
+  .seal { width: 22px; height: 42px; font-size: 15px; }
+  .poem {
+    left: auto;
+    right: 22px;
+    top: calc(126px + var(--safe-top));
+    font-size: 13px;
+    gap: 8px;
+  }
+  .letter {
+    right: auto;
+    left: 24px;
+    top: auto;
+    bottom: calc(62px + var(--safe-bottom));
+    width: calc(100vw - 48px);
+    max-width: none;
+    font-size: 15.5px;
+    line-height: 1.85;
+  }
+  .letter-to { min-height: 1.85em; }
+  .letter-lines div { min-height: 1.85em; }
+  .panel { width: calc(100vw - 32px); max-width: 340px; }
+  /* the panel or the music popover covers the title here: let it go rather than peek out at the edge */
+  body.panel-open .title-block { opacity: 0; transition-duration: 0.35s; }
+  /* there is no 小标题 on phones, so no toggle for it either */
+  .brand, .only-wide { display: none; }
+  .field-pair { grid-template-columns: 1fr; }
+}
+
+/* ---------- fireworks countdown ---------- */
+.countdown {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  z-index: 6;
+  /* the house lights dim while counting, so thin strokes like 三 and 二 don't vanish into the gold tree */
+  background: radial-gradient(ellipse 46% 52% at 50% 50%, rgba(3, 4, 10, 0.82) 0%, rgba(3, 4, 10, 0.62) 50%, rgba(3, 4, 10, 0.4) 100%);
+  opacity: 0;
+  transition: opacity 0.7s ease;
+}
+body.counting .countdown { opacity: 1; transition-duration: 0.45s; }
+.countdown span {
+  position: relative;
+  font-family: 'Noto Serif SC', 'Songti SC', serif;
+  font-weight: 600;
+  font-size: clamp(110px, 15vw, 200px);
+  line-height: 1;
+  color: transparent;
+  background: linear-gradient(180deg, #fff3d6 0%, #f4cf8e 48%, #d99a4e 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  /* 三 二 一 are all thin horizontals in a Song face; a soft stroke gives them some body */
+  -webkit-text-stroke: 0.028em rgba(244, 207, 142, 0.92);
+  animation: cd-tick 1s cubic-bezier(0.2, 0.7, 0.2, 1) forwards;
+}
+.countdown span::before {
+  content: attr(data-text);
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  color: transparent;
+  text-shadow: 0 0 28px rgba(255, 196, 120, 0.55), 0 0 80px rgba(255, 160, 80, 0.3);
+}
+@keyframes cd-tick {
+  0% { opacity: 0; transform: scale(1.3); filter: blur(8px); }
+  22% { opacity: 1; transform: scale(1); filter: blur(0); }
+  78% { opacity: 1; transform: scale(0.98); }
+  100% { opacity: 0; transform: scale(0.9); filter: blur(4px); }
+}
+
+/* ---------- page text steps aside during the fireworks show ---------- */
+.title-block { transition: opacity 0.8s ease; }
+body.fw-show .title-block,
+body.fw-show .poem,
+body.fw-show .letter { opacity: 0; transition: opacity 0.8s ease; }
+
+/* ---------- hidden page texts (panel toggles, or notitle / nopoem / nobrand / noletter in the link) ---------- */
+body.no-title .title-block { visibility: hidden; }
+body.no-title .poem { top: calc(13vh + var(--safe-top)); }
+body.no-poem .poem { visibility: hidden; }
+body.no-brand .brand { visibility: hidden; }
+body.no-letter .letter { visibility: hidden; }

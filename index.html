@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta name="robots" content="noindex, nofollow">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#05070e" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>火树银花 · 星河灯树</title>
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/zhi-mang-xing/index.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/lxgw-wenkai-webfont@1.7.0/lxgwwenkai-regular.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/noto-serif-sc/400.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/noto-serif-sc/600.css" />
+  <link rel="stylesheet" href="./style.css" />
+  <link rel="stylesheet" href="./music.css" />
+  <script type="importmap">
+    { "imports": { "three": "./vendor/three.module.js" } }
+  </script>
+  <script type="module" src="./src/main.js"></script>
+</head>
+<body>
+  <canvas id="scene" aria-label="星河灯树 3D 画布" tabindex="0"></canvas>
+
+  <header class="title-block" aria-label="新春祝福">
+    <h1 id="greeting" class="greeting" data-text="新春快乐">新春快乐</h1>
+    <div class="seal" aria-hidden="true"><span>丁</span><span>未</span></div>
+  </header>
+
+  <aside class="poem" aria-label="苏味道《正月十五夜》">
+    <span>火树银花合</span><span>星桥铁锁开</span>
+  </aside>
+
+  <section id="letter" class="letter" aria-live="polite">
+    <div id="letter-to" class="letter-to"></div>
+    <div id="letter-lines" class="letter-lines"></div>
+  </section>
+
+  <div class="top-right">
+    <button id="btn-settings" class="pill" type="button" aria-controls="panel" aria-expanded="false">
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
+      <span>设置</span>
+    </button>
+    <button id="btn-fireworks" class="round" type="button" aria-label="放烟花" title="放烟花">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M12 3v3.2M12 17.8V21M3 12h3.2M17.8 12H21M5.6 5.6l2.3 2.3M16.1 16.1l2.3 2.3M5.6 18.4l2.3-2.3M16.1 7.9l2.3-2.3"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/></svg>
+    </button>
+    <button id="btn-music" class="round" type="button" aria-label="音乐" title="音乐" aria-haspopup="dialog" aria-expanded="false">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>
+    </button>
+  </div>
+
+  <div id="panel" class="panel hidden" role="dialog" aria-label="设置">
+    <div class="panel-row">
+      <span class="panel-label">配色</span>
+      <div id="themes" class="themes"></div>
+      <span id="theme-name" class="theme-name"></span>
+    </div>
+    <div class="panel-row quality-row">
+      <span class="panel-label">画质</span>
+      <div class="quality">
+        <div id="quality" class="chips" role="group" aria-label="画质"></div>
+        <div id="quality-info" class="readout" aria-live="polite"></div>
+      </div>
+    </div>
+    <div class="panel-row">
+      <button id="btn-scatter" class="chip" type="button">星河散开</button>
+      <button id="btn-replay" class="chip" type="button">重播开场</button>
+      <button id="btn-full" class="chip" type="button">全屏</button>
+    </div>
+    <div class="panel-sep" aria-hidden="true"></div>
+    <div class="field">
+      <div class="field-head">
+        <span class="panel-label">标题</span>
+        <button id="tg-title" class="toggle" type="button" aria-pressed="true">显示</button>
+      </div>
+      <input id="in-title" type="text" maxlength="14" autocomplete="off" spellcheck="false" placeholder="新春快乐" />
+    </div>
+    <div class="field-pair">
+      <div class="field-head" title="竖排诗句：星桥铁锁开 / 火树银花合">
+        <span class="panel-label">副标题</span>
+        <button id="tg-poem" class="toggle" type="button" aria-pressed="true">显示</button>
+      </div>
+      <div class="field-head only-wide" title="右下角：火树银花 · 星河灯树">
+        <span class="panel-label">小标题</span>
+        <button id="tg-brand" class="toggle" type="button" aria-pressed="true">显示</button>
+      </div>
+    </div>
+    <div class="field">
+      <div class="field-head">
+        <span class="panel-label">信笺</span>
+        <button id="tg-letter" class="toggle" type="button" aria-pressed="true">显示</button>
+      </div>
+      <input id="in-to" type="text" maxlength="20" autocomplete="off" spellcheck="false" placeholder="称呼" />
+      <textarea id="in-letter" rows="4" spellcheck="false" placeholder="一行一句"></textarea>
+      <div class="panel-row">
+        <button id="btn-retype" class="chip" type="button">重新书写</button>
+        <button id="btn-reset-text" class="chip" type="button">恢复默认</button>
+      </div>
+    </div>
+    <p class="credit">灵感来自 zwxll/galaxy-christmas-tree</p>
+  </div>
+
+  <div id="countdown" class="countdown" aria-live="assertive"></div>
+  <div id="hint" class="hint">拖动旋转 · 滚轮缩放 · 轻点夜空放烟花</div>
+  <div class="brand">火树银花 · 星河灯树</div>
+</body>
+</html>

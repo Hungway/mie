@@ -1,0 +1,692 @@
+// GLSL for every layer. Written in GLSL1 style; three.js upgrades it to GLSL 3.00 for WebGL2.
+
+const COMMON = /* glsl */ `
+vec2 rot2(vec2 v, float a) {
+  float c = cos(a);
+  float s = sin(a);
+  return vec2(c * v.x - s * v.y, s * v.x + c * v.y);
+}
+float treeSway(vec3 p, float t) {
+  return sin(t * 0.55 + p.y * 0.35) * 0.016 * max(p.y - 2.5, 0.0);
+}
+`;
+
+// Round light point: a sharp anti-aliased core with a faint halo once it is a few pixels wide,
+// a soft gaussian while it is tiny (so it never shimmers).
+const LIGHT_KERNEL = /* glsl */ `
+float lightKernel(vec2 q, float px) {
+  float rr = dot(q, q);
+  float r = sqrt(rr);
+  float w = 1.0 / max(px, 1.0);
+  float crisp = 1.0 - smoothstep(0.45 - w, 0.45 + w, r);
+  crisp += 0.2 * exp(-rr * 6.0);
+  float soft = exp(-rr * 4.2);
+  return mix(soft, crisp, smoothstep(2.6, 5.0, px));
+}
+`;
+
+// ---------------------------------------------------------------- scenery points
+// kinds: 0 galaxy floor, 3 ripple, 4 star, 6 far sky lantern
+export const POINTS_VS = /* glsl */ `
+uniform float u_time;
+uniform float u_pixelScale;
+uniform float u_sizeBoost;
+uniform float u_dpr;
+uniform float u_diskIn;
+uniform float u_fade;
+uniform vec3 u_pal[6];
+uniform vec3 u_lanTop[6];
+uniform vec4 u_pulse; // xyz origin, w age (seconds, <0 = off)
+
+attribute vec4 aA; // kind, role, gain, phase
+attribute vec4 aB; // size, path, speed, tint
+
+varying vec3 vColor;
+varying float vKind;
+varying float vPx;
+${COMMON}
+void main() {
+  float kind = aA.x;
+  float gain = aA.z;
+  float phase = aA.w;
+  float speed = aB.z;
+  float tint = aB.w;
+  vec3 p = position;
+  float vis = 1.0;
+  float boost = 0.0;
+
+  if (kind < 0.5) {
+    // galaxy floor: differential rotation, spiral inflow during the intro
+    float r = length(p.xz);
+    float spin = u_time * 0.075 / (0.55 + r * 0.16);
+    float k = u_diskIn;
+    p.xz = rot2(p.xz * mix(2.3, 1.0, k), spin + (1.0 - k) * 2.8);
+    p.y *= k;
+    vis = smoothstep(0.0, 0.6, k);
+    gain *= 0.82 + 0.18 * sin(u_time * (0.8 + speed) + phase * 40.0);
+  } else if (kind < 3.5) {
+    // ripples spreading over the floor
+    float span = 12.0;
+    float r = 1.7 + mod(u_time * 0.42 + p.y * span, span);
+    float ang = p.x + u_time * 0.02;
+    float rr = r + p.z;
+    vis = smoothstep(1.7, 3.2, r) * (1.0 - smoothstep(7.5, 13.7, r)) * u_diskIn;
+    p = vec3(cos(ang) * rr, 0.015, sin(ang) * rr);
+  } else if (kind < 4.5) {
+    vis = u_fade;
+    gain *= 0.62 + 0.38 * sin(u_time * (0.8 + speed * 1.7) + phase * 60.0);
+  } else {
+    // far sky lanterns rising
+    float y = mod(p.y + u_time * speed, 50.0) - 4.0;
+    p.y = y;
+    p.x += sin(u_time * 0.2 + phase * 20.0) * 1.2;
+    p.z += cos(u_time * 0.17 + phase * 13.0) * 1.2;
+    vis = u_fade * smoothstep(-4.0, 3.0, y) * (1.0 - smoothstep(34.0, 46.0, y));
+    gain *= 0.85 + 0.15 * sin(u_time * 7.0 + phase * 30.0) * sin(u_time * 3.1 + phase * 11.0);
+  }
+
+  if (u_pulse.w >= 0.0 && kind < 3.5) {
+    vec3 d = p - u_pulse.xyz;
+    float dist = length(d);
+    float wr = u_pulse.w * 9.0;
+    float band = exp(-pow((dist - wr) * 1.1, 2.0)) * exp(-u_pulse.w * 1.4);
+    p += (dist > 0.001 ? d / dist : vec3(0.0, 1.0, 0.0)) * band * 0.3;
+    boost += band * 1.6;
+  }
+
+  vec4 mv = modelViewMatrix * vec4(p, 1.0);
+  gl_Position = projectionMatrix * mv;
+  float px = aB.x * u_pixelScale * u_sizeBoost / max(gl_Position.w, 0.1);
+  float fade = 1.0;
+  if (px < 1.5) {
+    fade = (px / 1.5) * (px / 1.5);
+    px = 1.5;
+  }
+  float cap = kind < 3.5 ? 3.2 * u_dpr : (kind > 5.5 ? 96.0 : 42.0);
+  gl_PointSize = min(px, cap);
+  vPx = gl_PointSize;
+
+  vec3 base = u_pal[int(aA.y + 0.5)];
+  float l = dot(base, vec3(0.3333));
+  vec3 col = mix(base, vec3(l * 1.25 + 0.35), tint);
+  if (kind > 5.5) col = mix(u_lanTop[0], vec3(2.6, 1.9, 1.0), 0.35);
+  float depth = -mv.z;
+  float haze = (kind > 3.5 && kind < 4.5) ? 1.0 : mix(1.1, 0.68, clamp((depth - 10.0) / 30.0, 0.0, 1.0));
+  vColor = col * gain * vis * fade * haze * (1.0 + boost);
+  vKind = kind;
+}
+`;
+
+export const POINTS_FS = /* glsl */ `
+varying vec3 vColor;
+varying float vKind;
+varying float vPx;
+${LIGHT_KERNEL}
+void main() {
+  vec2 q = gl_PointCoord * 2.0 - 1.0;
+  float rr = dot(q, q);
+  if (rr > 1.0) discard;
+  float g;
+  if (vKind > 5.5) {
+    vec2 s = q * vec2(1.75, 1.2);
+    g = exp(-dot(s, s) * 3.0) * 1.2 + 0.12 * exp(-rr * 3.0);
+  } else if (vKind > 3.5) {
+    g = exp(-rr * 22.0) + 0.03 * exp(-rr * 3.0);
+  } else {
+    g = lightKernel(q, vPx);
+  }
+  gl_FragColor = vec4(vColor * g, 1.0);
+}
+`;
+
+// ---------------------------------------------------------------- tree points
+// kinds: 1 wood, 2 glitter on wood, 7 foliage light, 8 silver glint in the foliage
+export const TREE_VS = /* glsl */ `
+uniform float u_time;
+uniform float u_pixelScale;
+uniform float u_sizeBoost;
+uniform float u_dpr;
+uniform float u_grow;
+uniform float u_scatter;
+uniform float u_flow;
+uniform float u_ignite;
+uniform float u_lanLight;
+uniform vec3 u_pal[6];
+uniform vec3 u_lanTop[6];
+uniform vec4 u_pulse;
+
+attribute vec3 aScatter;
+attribute vec4 aA; // kind, palette slot, gain, phase
+attribute vec4 aB; // size, path, speed, tint
+attribute vec3 aLa; // lantern light, colour groups 0-2
+attribute vec3 aLb; // lantern light, colour groups 3-5
+
+varying vec3 vColor;
+varying float vPx;
+${COMMON}
+void main() {
+  float kind = aA.x;
+  float gain = aA.z;
+  float phase = aA.w;
+  float path = aB.y;
+  float speed = aB.z;
+  vec3 p = position;
+
+  // grow from the roots to the twig tips, foliage opens last
+  float front = u_grow * 1.13 - 0.05;
+  float appear = smoothstep(path - 0.035, path + 0.005, front);
+  if (appear <= 0.001) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    gl_PointSize = 0.0;
+    return;
+  }
+  float boost = (1.0 - smoothstep(0.0, 0.09, front - path)) * 2.0 * (1.0 - smoothstep(0.95, 1.1, front));
+  float wave = fract(u_time * 0.07) * 1.6 - 0.3;
+  boost += exp(-pow((wave - path) * 9.0, 2.0)) * 0.5 * u_flow;
+  if ((kind > 1.5 && kind < 2.5) || kind > 7.5) {
+    float tw = pow(0.5 + 0.5 * sin(u_time * (1.4 + speed * 2.2) + phase * 37.0), 8.0);
+    gain *= 0.15 + 1.6 * tw;
+  } else if (kind > 6.5) {
+    gain *= 0.84 + 0.16 * sin(u_time * (0.9 + speed) + phase * 50.0);
+  }
+  float sw = treeSway(p, u_time);
+  p.x += sw;
+  p.z += sw * 0.6;
+
+  if (u_scatter > 0.001) {
+    float m = smoothstep(0.0, 1.0, clamp(u_scatter * 1.25 - phase * 0.25, 0.0, 1.0));
+    vec3 s = aScatter;
+    s.xz = rot2(s.xz, u_time * 0.03 + speed * 0.02);
+    s.y += 0.2 * sin(u_time * 0.6 + phase * 20.0);
+    p = mix(p, s, m);
+    p.xz = rot2(p.xz, sin(m * 3.14159) * 1.2);
+    // keep the scattered galaxy airy: most foliage lights dim to dust, a few stay as stars
+    if (kind > 6.5 && kind < 7.5) gain *= mix(1.0, fract(phase * 7.31) < 0.26 ? 1.3 : 0.035, m);
+    else if (kind < 1.5) gain *= mix(1.0, 0.7, m);
+  }
+
+  if (u_pulse.w >= 0.0) {
+    vec3 d = p - u_pulse.xyz;
+    float dist = length(d);
+    float wr = u_pulse.w * 9.0;
+    float band = exp(-pow((dist - wr) * 1.1, 2.0)) * exp(-u_pulse.w * 1.4);
+    p += (dist > 0.001 ? d / dist : vec3(0.0, 1.0, 0.0)) * band * 0.3;
+    boost += band * 1.6;
+  }
+
+  vec4 mv = modelViewMatrix * vec4(p, 1.0);
+  gl_Position = projectionMatrix * mv;
+  float px = aB.x * u_pixelScale * u_sizeBoost / max(gl_Position.w, 0.1);
+  float fade = 1.0;
+  if (px < 1.5) {
+    fade = (px / 1.5) * (px / 1.5);
+    px = 1.5;
+  }
+  // Points stay small and sharp when the camera comes close; they brighten a little instead.
+  float cap = u_dpr * ((kind > 7.5 || (kind > 1.5 && kind < 2.5)) ? 4.4 : 3.2);
+  if (px > cap) {
+    fade *= sqrt(px / cap);
+    px = cap;
+  }
+  gl_PointSize = px;
+  vPx = px;
+
+  vec3 base = u_pal[int(aA.y + 0.5)];
+  vec3 col = mix(base, vec3(dot(base, vec3(0.3333)) * 1.2 + 0.25), aB.w);
+  vec3 lan = aLa.x * u_lanTop[0] + aLa.y * u_lanTop[1] + aLa.z * u_lanTop[2]
+           + aLb.x * u_lanTop[3] + aLb.y * u_lanTop[4] + aLb.z * u_lanTop[5];
+  col += min(lan, vec3(4.0)) * u_lanLight * smoothstep(0.0, 1.0, u_ignite) * (1.0 - u_scatter);
+  float depth = -mv.z;
+  float haze = mix(1.08, 0.7, clamp((depth - 10.0) / 30.0, 0.0, 1.0));
+  vColor = col * gain * appear * fade * haze * (1.0 + boost);
+}
+`;
+
+export const TREE_FS = /* glsl */ `
+varying vec3 vColor;
+varying float vPx;
+${LIGHT_KERNEL}
+void main() {
+  vec2 q = gl_PointCoord * 2.0 - 1.0;
+  if (dot(q, q) > 1.0) discard;
+  gl_FragColor = vec4(vColor * lightKernel(q, vPx), 1.0);
+}
+`;
+
+// ---------------------------------------------------------------- lanterns
+const LANTERN_COMMON = /* glsl */ `
+uniform float u_time;
+uniform float u_ignite;
+uniform float u_scatter;
+uniform float u_wind;
+attribute vec4 aL; // thread length, sprite size, phase, ignite order
+vec3 swingDir(float phase, float len, out float tilt) {
+  float w = 1.25 / sqrt(max(len, 0.15) + 0.6);
+  float ax = 0.07 * sin(u_time * w + phase * 6.2831) + u_wind * 0.1 * sin(u_time * 0.4 + phase * 3.0);
+  float az = 0.055 * sin(u_time * w * 0.83 + phase * 11.0) + u_wind * 0.07;
+  vec3 d = vec3(0.0, -1.0, 0.0);
+  d.yz = rot2(d.yz, ax);
+  d.xy = rot2(d.xy, az);
+  tilt = az;
+  return d;
+}
+float litAmount() {
+  return clamp((u_ignite - aL.w * 0.85) / 0.15, 0.0, 1.0);
+}
+vec3 floatUp(vec3 p, vec3 target, float phase) {
+  float m = smoothstep(0.0, 1.0, clamp(u_scatter * 1.3 - phase * 0.3, 0.0, 1.0));
+  vec3 t = target;
+  t.xz = rot2(t.xz, u_time * 0.02);
+  t.y += sin(u_time * 0.5 + phase * 20.0) * 0.35;
+  return mix(p, t, m);
+}
+`;
+
+export const LANTERN_VS = /* glsl */ `
+uniform float u_pixelScale;
+uniform vec3 u_pal[6];
+uniform vec3 u_lanTop[6];
+uniform vec3 u_lanBot[6];
+attribute vec3 aScatter;
+attribute vec4 aT; // shape, colour group, glyph (-1 none), seed
+varying vec3 vTop;
+varying vec3 vBot;
+varying vec3 vGold;
+varying vec3 vTassel;
+varying vec4 vInfo; // shape, glyph, seed, opacity
+varying float vTilt;
+varying float vPx;
+${COMMON}
+${LANTERN_COMMON}
+void main() {
+  float lit = litAmount();
+  if (lit <= 0.0) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    gl_PointSize = 0.0;
+    return;
+  }
+  float tilt;
+  vec3 d = swingDir(aL.z, aL.x, tilt);
+  vec3 p = position + d * (aL.x + aL.y * 0.49);
+  float sw = treeSway(position, u_time);
+  p.x += sw;
+  p.z += sw * 0.6;
+  if (u_scatter > 0.001) p = floatUp(p, aScatter, aL.z);
+  vec4 mv = modelViewMatrix * vec4(p, 1.0);
+  gl_Position = projectionMatrix * mv;
+  gl_PointSize = clamp(aL.y * u_pixelScale / max(gl_Position.w, 0.1), 2.0, 480.0);
+  float flick = lit < 1.0
+    ? (0.45 + 0.55 * lit) * (0.8 + 0.2 * sin(u_time * 41.0 + aL.z * 90.0))
+    : 0.95 + 0.05 * sin(u_time * 2.3 + aL.z * 30.0) * sin(u_time * 5.1 + aL.z * 13.0);
+  int g = int(aT.y + 0.5);
+  float depth = -mv.z;
+  float haze = mix(1.0, 0.8, clamp((depth - 12.0) / 30.0, 0.0, 1.0));
+  vTop = u_lanTop[g] * flick * haze;
+  vBot = u_lanBot[g] * flick * haze;
+  vGold = u_pal[0] * haze;
+  vTassel = u_pal[5] * haze * (0.6 + 0.4 * flick);
+  vInfo = vec4(aT.x, aT.z, aT.w, smoothstep(0.0, 0.35, lit));
+  vTilt = -tilt;
+  vPx = gl_PointSize;
+}
+`;
+
+export const LANTERN_FS = /* glsl */ `
+uniform sampler2D u_glyphs;
+varying vec3 vTop;
+varying vec3 vBot;
+varying vec3 vGold;
+varying vec3 vTassel;
+varying vec4 vInfo;
+varying float vTilt;
+varying float vPx;
+
+// Coverage of a signed distance with a one-pixel edge at any zoom.
+float fill(float sd) {
+  return clamp(0.5 - sd / max(fwidth(sd), 1e-5), 0.0, 1.0);
+}
+float sdBox(vec2 p, vec2 b, float r) {
+  vec2 d = abs(p) - b + r;
+  return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - r;
+}
+vec4 over(vec4 dst, vec3 col, float a) {
+  return vec4(col * a, a) + dst * (1.0 - a);
+}
+void main() {
+  vec2 q = gl_PointCoord * 2.0 - 1.0;
+  q.y = -q.y;
+  // swing about the hook at the top of the sprite
+  vec2 pivot = vec2(0.0, 0.98);
+  float cs = cos(vTilt);
+  float sn = sin(vTilt);
+  vec2 rq = q - pivot;
+  q = vec2(cs * rq.x - sn * rq.y, sn * rq.x + cs * rq.y) + pivot;
+
+  float shape = vInfo.x;
+  float W = 0.6;
+  float H = 0.45;
+  float P = 2.0;
+  float capW = 0.21;
+  if (shape > 0.5 && shape < 1.5) {
+    W = 0.45; H = 0.54; capW = 0.19;
+  } else if (shape > 1.5 && shape < 2.5) {
+    W = 0.33; H = 0.58; P = 3.2; capW = 0.3;
+  } else if (shape > 2.5) {
+    W = 0.44; H = 0.52; capW = 0.17;
+  }
+  float detail = smoothstep(10.0, 28.0, vPx);
+
+  // silk body
+  float v = q.y / H;
+  float flare = shape > 2.5 ? 1.0 - 0.3 * v : 1.0;
+  float xs = q.x / (W * flare);
+  float f = pow(pow(abs(xs), P) + pow(abs(v), P), 1.0 / P) - 1.0;
+  float bodyA = fill(f);
+  float hw = W * flare * pow(max(1.0 - pow(min(abs(v), 1.0), P), 0.0), 1.0 / P);
+  float nx = clamp(q.x / max(hw, 1e-3), -1.0, 1.0);
+  vec3 silk = mix(vBot, vTop, smoothstep(-0.85, 0.85, v));
+  float core = max(1.0 - nx * nx, 0.0) * max(1.0 - 0.55 * v * v, 0.0);
+  vec3 hot = mix(silk, vec3(2.3, 2.0, 1.6), 0.55) * 1.15;
+  vec3 col = silk * (0.62 + 0.45 * core) + hot * pow(core, 3.0) * 0.4;
+  col *= mix(1.0, 0.76, smoothstep(0.55, 1.0, abs(nx))) * (1.0 - 0.26 * smoothstep(0.78, 1.0, abs(v)));
+
+  if (shape < 1.5 || shape > 2.5) {
+    // ribs of the silk panels, converging at the caps
+    float ribs = shape < 0.5 ? 10.0 : 8.0;
+    float lon = (asin(nx) / 3.14159 + 0.5) * ribs;
+    float dSeam = 0.5 - abs(fract(lon) - 0.5);
+    float seam = 1.0 - clamp(dSeam / max(fwidth(lon), 1e-4) - 0.4, 0.0, 1.0);
+    seam *= (1.0 - smoothstep(0.7, 0.98, abs(v))) * (1.0 - smoothstep(0.9, 1.0, abs(nx)));
+    float panel = sin(3.14159 * fract(lon));
+    col *= (1.0 - 0.4 * seam * detail) * mix(1.0, 0.9 + 0.1 * panel, detail);
+  } else {
+    // ink-wash mountains on the tall lanterns, with a small seal
+    float ph = vInfo.z * 40.0;
+    float m1 = 0.1 + 0.2 * sin(nx * 2.4 + ph) + 0.08 * sin(nx * 6.1 + ph * 1.7);
+    float m2 = -0.38 + 0.14 * sin(nx * 3.3 + ph * 0.6) + 0.05 * sin(nx * 9.0 + ph);
+    float a1 = m1 - v;
+    float a2 = m2 - v;
+    float i1 = clamp(a1 / max(fwidth(a1), 1e-4) + 0.5, 0.0, 1.0) * exp(-max(a1, 0.0) * 4.0) * 0.3;
+    float i2 = clamp(a2 / max(fwidth(a2), 1e-4) + 0.5, 0.0, 1.0) * exp(-max(a2, 0.0) * 2.5) * 0.55;
+    float ink = max(i1, i2) * smoothstep(-0.98, -0.8, v);
+    col *= 1.0 - ink * detail;
+    float seal = fill(sdBox(q - vec2(0.13, 0.33), vec2(0.034, 0.044), 0.006));
+    col = mix(col, vec3(1.3, 0.16, 0.08), seal * 0.85 * detail);
+  }
+
+  // a calligraphy character on some lanterns
+  float gs = shape < 0.5 ? 0.3 : 0.27;
+  vec2 gq = clamp(q / (2.0 * gs) + 0.5, 0.0, 1.0);
+  float inG = step(abs(q.x), gs) * step(abs(q.y), gs) * step(-0.5, vInfo.y);
+  float glyph = texture2D(u_glyphs, vec2((max(vInfo.y, 0.0) + gq.x) / 8.0, gq.y)).a * inG;
+  col = mix(col, col * 0.16, glyph * 0.92 * smoothstep(8.0, 18.0, vPx));
+
+  // caps, hook and tassel
+  float topY = H + 0.035;
+  float botY = -H - 0.03;
+  float capT = fill(sdBox(q - vec2(0.0, topY), vec2(capW, 0.038), 0.014));
+  float bw = shape > 2.5 ? capW * 1.6 : capW * 0.85;
+  float capB = fill(sdBox(q - vec2(0.0, botY), vec2(bw, 0.034), 0.012));
+  float hookW = max(0.011, 0.6 * fwidth(q.x));
+  float hook = fill(sdBox(q - vec2(0.0, (topY + 0.99) * 0.5), vec2(hookW, (0.99 - topY) * 0.5), 0.0));
+  float knotY = botY - 0.075;
+  float knot = fill(length(q - vec2(0.0, knotY)) - 0.038);
+  float fLen = min(0.36, knotY + 0.94);
+  float fy = clamp((knotY - 0.03 - q.y) / fLen, 0.0, 1.0);
+  float fw = 0.022 + 0.05 * fy;
+  float fr = fill(max(abs(q.x) - fw, max(q.y - (knotY - 0.02), (knotY - 0.03 - fLen) - q.y)));
+  fr *= mix(1.0, 0.6 + 0.4 * sin(q.x * 150.0), detail * 0.8);
+  vec3 tas = vTassel * (1.15 - 0.5 * fy);
+
+  vec4 acc = vec4(0.0);
+  acc = over(acc, vGold * 0.45, hook);
+  acc = over(acc, tas, max(knot, fr));
+  acc = over(acc, col, bodyA);
+  acc = over(acc, vGold * 0.5 + silk * 0.12, max(capT, capB));
+  acc *= vInfo.w;
+  if (acc.a < 0.004) discard;
+  gl_FragColor = acc;
+}
+`;
+
+export const THREAD_VS = /* glsl */ `
+uniform vec3 u_pal[6];
+attribute float aEnd;
+varying vec3 vColor;
+${COMMON}
+${LANTERN_COMMON}
+void main() {
+  float lit = litAmount();
+  float tilt;
+  vec3 d = swingDir(aL.z, aL.x, tilt);
+  vec3 p = position + d * aL.x * aEnd;
+  float sw = treeSway(position, u_time);
+  p.x += sw;
+  p.z += sw * 0.6;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+  vColor = u_pal[0] * 0.2 * min(lit * 2.0, 1.0) * (1.0 - smoothstep(0.0, 0.3, u_scatter));
+}
+`;
+
+export const THREAD_FS = /* glsl */ `
+varying vec3 vColor;
+void main() {
+  gl_FragColor = vec4(vColor, 1.0);
+}
+`;
+
+// ---------------------------------------------------------------- drifting flakes (gold leaf / petals)
+export const PETAL_VS = /* glsl */ `
+uniform float u_time;
+uniform float u_pixelScale;
+uniform float u_sizeBoost;
+uniform float u_fade;
+uniform vec3 u_flake;
+attribute vec4 aP; // fall speed, phase, size, spin
+varying vec3 vColor;
+varying vec2 vRot;
+void main() {
+  float ph = aP.y * 6.2831;
+  float H = 10.5;
+  float fall = mod(position.y - u_time * aP.x, H);
+  vec3 p = vec3(position.x, fall, position.z);
+  float drop = H - fall;
+  p.x += sin(u_time * 0.5 + ph) * 0.5 + drop * 0.12 * cos(ph * 3.0);
+  p.z += cos(u_time * 0.43 + ph * 1.7) * 0.45 + drop * 0.12 * sin(ph * 3.0);
+  float vis = smoothstep(0.0, 0.5, fall) * (1.0 - smoothstep(9.0, 10.4, fall)) * u_fade;
+  vec4 mv = modelViewMatrix * vec4(p, 1.0);
+  gl_Position = projectionMatrix * mv;
+  float px = aP.z * u_pixelScale * u_sizeBoost / max(gl_Position.w, 0.1);
+  float f = 1.0;
+  if (px < 2.0) {
+    f = (px / 2.0) * (px / 2.0);
+    px = 2.0;
+  }
+  gl_PointSize = min(px, 64.0);
+  float spin = u_time * aP.w + ph * 2.0;
+  float glint = 0.12 + 1.7 * pow(abs(sin(spin * 1.3)), 8.0);
+  vColor = u_flake * 0.3 * vis * f * glint;
+  vRot = vec2(u_time * aP.w * 0.8 + ph, abs(cos(spin)) * 0.8 + 0.2);
+}
+`;
+
+export const PETAL_FS = /* glsl */ `
+varying vec3 vColor;
+varying vec2 vRot;
+void main() {
+  vec2 q = gl_PointCoord * 2.0 - 1.0;
+  float c = cos(vRot.x);
+  float s = sin(vRot.x);
+  q = vec2(c * q.x - s * q.y, s * q.x + c * q.y);
+  q.x /= vRot.y;
+  float w = 0.42 + 0.2 * (q.y * 0.5 + 0.5);
+  float d = length(vec2(q.x / w, q.y / 0.85));
+  float body = clamp(0.5 - (d - 0.9) / max(fwidth(d), 1e-4), 0.0, 1.0);
+  float nd = length(q - vec2(0.0, 0.86)) - 0.12;
+  float notch = clamp(0.5 + nd / max(fwidth(nd), 1e-4), 0.0, 1.0);
+  float a = body * notch;
+  if (a < 0.003) discard;
+  gl_FragColor = vec4(vColor * a * (0.75 + 0.25 * (1.0 - d)), 1.0);
+}
+`;
+
+// ---------------------------------------------------------------- sky
+export const QUAD_VS = /* glsl */ `
+varying vec2 vUv;
+void main() {
+  vUv = position.xy * 0.5 + 0.5;
+  gl_Position = vec4(position.xy, 0.0, 1.0);
+}
+`;
+
+export const SKY_FS = /* glsl */ `
+uniform mat4 u_invViewProj;
+uniform vec3 u_camPos;
+uniform vec3 u_skyTop;
+uniform vec3 u_skyHorizon;
+uniform vec3 u_horizonGlow;
+uniform vec3 u_band;
+uniform float u_time;
+uniform float u_fade;
+varying vec2 vUv;
+float hash(vec3 p) {
+  p = fract(p * 0.3183099 + 0.1);
+  p *= 17.0;
+  return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+}
+float noise(vec3 x) {
+  vec3 i = floor(x);
+  vec3 f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(hash(i), hash(i + vec3(1, 0, 0)), f.x), mix(hash(i + vec3(0, 1, 0)), hash(i + vec3(1, 1, 0)), f.x), f.y),
+             mix(mix(hash(i + vec3(0, 0, 1)), hash(i + vec3(1, 0, 1)), f.x), mix(hash(i + vec3(0, 1, 1)), hash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+}
+float fbm(vec3 p) {
+  float s = 0.0;
+  float a = 0.5;
+  for (int i = 0; i < 5; i++) {
+    s += a * noise(p);
+    p *= 2.03;
+    a *= 0.5;
+  }
+  return s;
+}
+void main() {
+  vec4 wp = u_invViewProj * vec4(vUv * 2.0 - 1.0, 1.0, 1.0);
+  vec3 dir = normalize(wp.xyz / wp.w - u_camPos);
+  float h = dir.y;
+  vec3 col = mix(u_skyHorizon, u_skyTop, smoothstep(-0.05, 0.55, h));
+  col += u_horizonGlow * exp(-abs(h - 0.02) * 9.0);
+  vec3 n = normalize(vec3(0.62, 0.42, 0.66));
+  float b = dot(dir, n);
+  float band = exp(-b * b * 64.0) + 0.35 * exp(-b * b * 14.0);
+  float cloud = fbm(dir * 3.6 + vec3(0.0, 0.0, u_time * 0.004));
+  float dust = fbm(dir * 8.0 + 11.0);
+  col += u_band * band * (0.12 + 2.6 * cloud * cloud * cloud) * (1.0 - 0.7 * smoothstep(0.42, 0.72, dust)) * smoothstep(-0.05, 0.25, h);
+  col *= mix(0.2, 1.0, u_fade);
+  gl_FragColor = vec4(col, 1.0);
+}
+`;
+
+// ---------------------------------------------------------------- bloom + composite
+export const DOWN_FS = /* glsl */ `
+uniform sampler2D tSrc;
+uniform vec2 uTexel;
+uniform float uPrefilter;
+uniform float uThreshold;
+uniform float uKnee;
+varying vec2 vUv;
+vec3 S(vec2 o) { return texture2D(tSrc, vUv + o * uTexel).rgb; }
+float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+void main() {
+  vec3 a = S(vec2(-2.0, 2.0));
+  vec3 b = S(vec2(0.0, 2.0));
+  vec3 c = S(vec2(2.0, 2.0));
+  vec3 d = S(vec2(-2.0, 0.0));
+  vec3 e = S(vec2(0.0, 0.0));
+  vec3 f = S(vec2(2.0, 0.0));
+  vec3 g = S(vec2(-2.0, -2.0));
+  vec3 h = S(vec2(0.0, -2.0));
+  vec3 i = S(vec2(2.0, -2.0));
+  vec3 j = S(vec2(-1.0, 1.0));
+  vec3 k = S(vec2(1.0, 1.0));
+  vec3 l = S(vec2(-1.0, -1.0));
+  vec3 m = S(vec2(1.0, -1.0));
+  vec3 res;
+  if (uPrefilter > 0.5) {
+    vec3 g0 = (j + k + l + m) * 0.25;
+    vec3 g1 = (a + b + d + e) * 0.25;
+    vec3 g2 = (b + c + e + f) * 0.25;
+    vec3 g3 = (d + e + g + h) * 0.25;
+    vec3 g4 = (e + f + h + i) * 0.25;
+    float w0 = 0.5 / (1.0 + luma(g0));
+    float w1 = 0.125 / (1.0 + luma(g1));
+    float w2 = 0.125 / (1.0 + luma(g2));
+    float w3 = 0.125 / (1.0 + luma(g3));
+    float w4 = 0.125 / (1.0 + luma(g4));
+    res = (g0 * w0 + g1 * w1 + g2 * w2 + g3 * w3 + g4 * w4) / (w0 + w1 + w2 + w3 + w4);
+    float br = max(res.r, max(res.g, res.b));
+    float soft = clamp(br - uThreshold + uKnee, 0.0, 2.0 * uKnee);
+    soft = soft * soft / (4.0 * uKnee + 1e-4);
+    res *= max(soft, br - uThreshold) / max(br, 1e-4);
+  } else {
+    res = e * 0.125 + (a + c + g + i) * 0.03125 + (b + d + f + h) * 0.0625 + (j + k + l + m) * 0.125;
+  }
+  gl_FragColor = vec4(res, 1.0);
+}
+`;
+
+export const UP_FS = /* glsl */ `
+uniform sampler2D tSrc;
+uniform vec2 uTexel;
+uniform float uRadius;
+uniform float uWeight;
+varying vec2 vUv;
+void main() {
+  vec2 d = uTexel * uRadius;
+  vec3 s = texture2D(tSrc, vUv + vec2(-d.x, d.y)).rgb
+    + texture2D(tSrc, vUv + vec2(0.0, d.y)).rgb * 2.0
+    + texture2D(tSrc, vUv + d).rgb
+    + texture2D(tSrc, vUv + vec2(-d.x, 0.0)).rgb * 2.0
+    + texture2D(tSrc, vUv).rgb * 4.0
+    + texture2D(tSrc, vUv + vec2(d.x, 0.0)).rgb * 2.0
+    + texture2D(tSrc, vUv - d).rgb
+    + texture2D(tSrc, vUv + vec2(0.0, -d.y)).rgb * 2.0
+    + texture2D(tSrc, vUv + vec2(d.x, -d.y)).rgb;
+  gl_FragColor = vec4(s * (uWeight / 16.0), 1.0);
+}
+`;
+
+export const COMPOSITE_FS = /* glsl */ `
+uniform sampler2D tScene;
+uniform sampler2D tBloom;
+uniform float uExposure;
+uniform float uBloom;
+uniform float uTime;
+uniform float uAspect;
+uniform float uVignette;
+uniform float uBlack;
+varying vec2 vUv;
+float hash12(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+vec3 toSRGB(vec3 c) {
+  return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
+}
+void main() {
+  vec3 hdr = texture2D(tScene, vUv).rgb;
+  vec3 bloom = texture2D(tBloom, vUv).rgb;
+  vec3 c = max(hdr + bloom * uBloom - uBlack, 0.0);
+  vec3 pc = 1.0 - exp(-c * uExposure);
+  float L = max(c.r, max(c.g, c.b));
+  vec3 hp = c * ((1.0 - exp(-L * uExposure)) / max(L, 1e-4));
+  c = mix(hp, pc, 0.45);
+  vec2 v = (vUv - 0.5) * vec2(uAspect, 1.0);
+  c *= mix(1.0, smoothstep(1.2, 0.3, length(v)), uVignette);
+  c = toSRGB(clamp(c, 0.0, 1.0));
+  c += (hash12(gl_FragCoord.xy + fract(uTime * 7.0) * 131.0) - 0.5) * (1.6 / 255.0);
+  gl_FragColor = vec4(c, 1.0);
+}
+`;
