@@ -101,6 +101,26 @@ function readVolume(key) {
   return DEFAULT_VOLUME;
 }
 
+// 'glt.mute' lists the muted sides ('music', 'fx' or 'music fx'); the volumes stay as they were.
+const MUTE_KEY = 'glt.mute';
+function readMuted() {
+  try {
+    const s = localStorage.getItem(MUTE_KEY) || '';
+    return { music: /\bmusic\b/.test(s), fx: /\bfx\b/.test(s) };
+  } catch {
+    return { music: false, fx: false };
+  }
+}
+function saveMuted(music, fx) {
+  try {
+    const s = [music && 'music', fx && 'fx'].filter(Boolean).join(' ');
+    if (s) localStorage.setItem(MUTE_KEY, s);
+    else localStorage.removeItem(MUTE_KEY);
+  } catch {
+    /* storage blocked */
+  }
+}
+
 function saveVolume(key, v) {
   try {
     localStorage.setItem(key, String(Math.round(v * 1000) / 1000));
@@ -126,6 +146,9 @@ export class Sound {
     this._track = Math.max(0, this._index(track));
     this._musicVol = readVolume('glt.music');
     this._fxVol = readVolume('glt.fx');
+    const muted = readMuted();
+    this._musicMuted = muted.music;
+    this._fxMuted = muted.fx;
     try {
       localStorage.removeItem('glt.sound'); // the old on/off switch is gone
     } catch {
@@ -155,6 +178,9 @@ export class Sound {
     this._runningCalled = false;
     this._laterFx = false;
     this._loading = false;
+    this._paused = false; // pauseMusic(): the music stopped by request (lock screen, Now Playing)
+    this._resumeAt = 0; // where it stopped (s into the loop)
+    this._listeners = new Set(); // onMusicChange()
     if (!defer) this.load();
   }
 
@@ -263,11 +289,11 @@ export class Sound {
   _build() {
     const ctx = this.ctx;
     this._musicBus = ctx.createGain();
-    this._musicBus.gain.value = MUSIC_FULL * this._musicVol * this._musicVol;
+    this._musicBus.gain.value = this._musicLevel();
     this._duck = ctx.createGain(); // its own node, so ducking never fights the volume slider
     this._duck.gain.value = 1;
     this._fxBus = ctx.createGain();
-    this._fxBus.gain.value = FX_FULL * this._fxVol * this._fxVol;
+    this._fxBus.gain.value = this._fxLevel();
     const lim = ctx.createDynamicsCompressor();
     for (const k of Object.keys(LIMIT)) lim[k].value = LIMIT[k];
     this._limiter = lim;
@@ -297,11 +323,62 @@ export class Sound {
   // Waits for the context if it isn't running yet. Resolves true once the music plays.
   startMusic(t0 = performance.now(), { fromStart = false } = {}) {
     this._musicOn = true;
+    this._paused = false;
     if (this._startReq) this._startReq.resolve(false); // a newer start replaces it
-    return new Promise((resolve) => {
+    const p = new Promise((resolve) => {
       this._startReq = { t0, fromStart, resolve };
       this._kick();
     });
+    this._changed();
+    return p;
+  }
+
+  // Stop the music (not the effects, not the mute) until playMusic(), setTrack() or startMusic().
+  // The decoded piece stays, so it comes back at once, from where it stopped.
+  pauseMusic() {
+    if (this._paused) return;
+    const v = this._voice;
+    this._paused = true;
+    this._musicOn = false;
+    this._resumeAt = 0;
+    if (this._startReq) this._startReq.resolve(false);
+    this._startReq = null;
+    this._cancelBridge(); // one on its way for a switch
+    if (v && this.ctx) {
+      this._resumeAt = v.el ? Math.max(0, v.el.currentTime - v.bridge.head) : this._position(v);
+      if (v.buf) this._spare = { idx: v.idx, buf: v.buf };
+      this._fadeOut(v, 0.08);
+      this._voice = null;
+    }
+    this._kick();
+    this._changed();
+  }
+
+  // Carry on from where pauseMusic() stopped. Resolves true once it plays.
+  playMusic() {
+    if (!this._paused) return Promise.resolve(this._musicOn);
+    return this.startMusic(performance.now() - this._resumeAt * 1000);
+  }
+
+  get musicPaused() {
+    return this._paused;
+  }
+
+  // fn() after the piece, or whether it plays, changed (for the lock screen's Now Playing card).
+  // Returns a function that unsubscribes.
+  onMusicChange(fn) {
+    this._listeners.add(fn);
+    return () => this._listeners.delete(fn);
+  }
+
+  _changed() {
+    for (const fn of this._listeners) {
+      try {
+        fn();
+      } catch (e) {
+        console.warn(e);
+      }
+    }
   }
 
   // Switch pieces with a ~1 s crossfade; the new piece starts from its beginning. Before the music
@@ -318,6 +395,12 @@ export class Sound {
     }
     this._waiters = keep;
     this._track = idx;
+    if (this._paused) {
+      // a piece chosen while paused plays, from its beginning, like any switch
+      this._paused = false;
+      this._musicOn = true;
+    }
+    this._changed();
     if (this._voice && this._voice.idx === idx && !this._startReq) {
       this._cancelBridge(); // a bridge on its way for an earlier choice
       this._kick(); // a decode on its way for an earlier choice gets dropped
@@ -514,6 +597,7 @@ export class Sound {
     this._voice = { idx, buf, src, gain, at, offset, loop };
     this._good = idx;
     if (req) req.resolve(true);
+    this._changed();
   }
 
   // performance.now() at which context time `t` reaches the speakers (output latency included)
@@ -734,6 +818,7 @@ export class Sound {
     if (req) req.resolve(true);
     this._settle(b.idx, true);
     this._kick();
+    this._changed();
   }
 
   // Drop a bridge that never became the voice (a later choice, an error, the decoded loop was first).
@@ -1055,16 +1140,43 @@ export class Sound {
     this.setFxVolume(v);
   }
 
+  // Muting silences a side at its bus and keeps the volume; moving its slider unmutes it.
+  get musicMuted() {
+    return this._musicMuted;
+  }
+  get fxMuted() {
+    return this._fxMuted;
+  }
+
   setMusicVolume(v) {
     this._musicVol = clamp01(v);
     saveVolume('glt.music', this._musicVol);
-    if (this.ctx) glide(this._musicBus.gain, MUSIC_FULL * this._musicVol * this._musicVol, this.ctx.currentTime, SLIDER_TC);
+    this.setMusicMuted(false);
   }
 
   setFxVolume(v) {
     this._fxVol = clamp01(v);
     saveVolume('glt.fx', this._fxVol);
-    if (this.ctx) glide(this._fxBus.gain, FX_FULL * this._fxVol * this._fxVol, this.ctx.currentTime, SLIDER_TC);
+    this.setFxMuted(false);
+  }
+
+  setMusicMuted(on) {
+    this._musicMuted = !!on;
+    saveMuted(this._musicMuted, this._fxMuted);
+    if (this.ctx) glide(this._musicBus.gain, this._musicLevel(), this.ctx.currentTime, SLIDER_TC);
+  }
+
+  setFxMuted(on) {
+    this._fxMuted = !!on;
+    saveMuted(this._musicMuted, this._fxMuted);
+    if (this.ctx) glide(this._fxBus.gain, this._fxLevel(), this.ctx.currentTime, SLIDER_TC);
+  }
+
+  _musicLevel() {
+    return this._musicMuted ? 0 : MUSIC_FULL * this._musicVol * this._musicVol;
+  }
+  _fxLevel() {
+    return this._fxMuted ? 0 : FX_FULL * this._fxVol * this._fxVol;
   }
 
   // The music steps back while the fireworks show plays.
@@ -1121,7 +1233,7 @@ export class Sound {
   // offset: start this far into the file (s); duration: fade out over the last `fade` s of this
   // long (s of the file's time); lp: a low-pass corner (Hz) for distant, duller sounds.
   play(name, { delay = 0, gain = 1, rate = 1, pan = 0, offset = 0, duration = 0, fade = 0.3, lp = 0 } = {}) {
-    if (!this.running || this._fxVol <= 0) return Promise.resolve();
+    if (!this.running || this._fxVol <= 0 || this._fxMuted) return Promise.resolve();
     const at = this.ctx.currentTime + Math.max(0, Number(delay) || 0);
     const o = { gain, rate, pan, offset, duration, fade, lp };
     const ready = this._fxBuffers.get(name);

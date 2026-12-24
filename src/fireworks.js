@@ -9,7 +9,7 @@
 //   fw.update(time, camera, pixelScale);   // every frame
 //   fw.launch({ to: new THREE.Vector3(4, 11, -8), type: 'willow' });
 //   fw.playShow();
-import * as THREE from 'three';
+import * as THREE from '../vendor/three.module.min.js';
 import { FW_VS, FW_FS, CD_VS } from './fireworks-shaders.js';
 import { THEMES } from './themes.js';
 
@@ -151,6 +151,94 @@ const SHOW = [
   [11.6, 'horsetail', 0.5, 0.46, 13, 0.95, 1],
   [11.8, 'willow+crackle', 0.0, 0.58, 16, 1.12],
 ];
+// The fill layer (陪衬): about twice as many shells again, between and around the ones above, so
+// the sky stays full: small and mid shells on the left and right edges, high in the sky and far
+// behind the tree (depth 20 to 28), low beside the crown, in salvos (齐射, the same shell on both
+// sides at once) and chains (连发, one after another up a line). Same entries as SHOW.
+// They keep out of the pegasus' path while it crosses (0.5 to 3.5 s: left high early, right high
+// late), off the left while the jellyfish hangs there (bursts ~7.4 s), and while 新春快乐 is up
+// they stay beside or below the text and the goat (see _clearOfText). When frames run slow they are
+// the ones left out (see _watchFrames); the shells in SHOW, the text and the animals never are.
+const SHOW_FILL = [];
+const FILL_SCALE = 1.2; // all fill shells at once: bigger means more stars, not bigger sparks
+{
+  const one = (t, type, u, v, d, s, c) => SHOW_FILL.push([t, type, u, v, d, s * FILL_SCALE, c]);
+  const pair = (t, type, u, v, d, s, c) => {
+    one(t, type, -u, v, d, s, c);
+    one(t + 0.05, type, u, v, d, s, c);
+  };
+  const chain = (t, type, pts, d, s, cols, step = 0.16) => pts.forEach(([u, v], i) => one(t + i * step, type, u, v, d, s, cols[i % cols.length]));
+  // opening, the pegasus crossing the upper sky
+  one(0.1, 'peony', 0.8, 0.14, 18, 0.62, 1);
+  one(0.3, 'ring', -0.82, 0.2, 20, 0.6, 2);
+  chain(0.8, 'peony', [[0.6, -0.02], [0.7, 0.14], [0.8, 0.3]], 16, 0.5, [1, 0, 1]);
+  one(0.9, 'senrin', 0.86, 0.62, 24, 0.6, 3);
+  pair(1.6, 'peony', 0.66, -0.05, 15, 0.55, 3);
+  one(2.25, 'peony', -0.80, 0.40, 20, 0.58, 2);
+  one(2.4, 'strobe', -0.86, 0.6, 24, 0.55);
+  one(2.7, 'crossette', -0.6, 0.25, 18, 0.58);
+  one(3.1, 'chrysanthemum', 0.7, 0.3, 20, 0.66, 2);
+  one(3.35, 'crossette', -0.80, 0.30, 18, 0.62);
+  // the sky opens up
+  one(3.6, 'ring', 0.0, 0.84, 28, 0.66, 1);
+  one(4.2, 'peony', -0.85, 0.08, 16, 0.58, 0);
+  pair(4.6, 'strobe', 0.84, 0.66, 24, 0.5);
+  one(4.95, 'strobe', 0.86, 0.62, 24, 0.5);
+  one(5.15, 'peony', -0.80, 0.05, 16, 0.55, 1);
+  one(5.3, 'saturn', 0.78, 0.6, 22, 0.62, 3);
+  one(5.6, 'senrin', -0.2, 0.84, 26, 0.55, 1);
+  // the jellyfish on the left: the fill goes right and high
+  one(6.0, 'peony', 0.72, 0.1, 15, 0.6, 1);
+  one(6.5, 'multibreak', 0.86, 0.68, 24, 0.55);
+  one(7.0, 'ring', 0.32, 0.84, 26, 0.62, 2);
+  one(7.5, 'crossette', 0.82, 0.04, 15, 0.55);
+  one(7.80, 'peony', 0.86, 0.20, 18, 0.6, 1);
+  pair(8.1, 'peony', 0.45, 0.84, 28, 0.55, 1);
+  chain(8.6, 'peony', [[0.86, 0.0], [0.76, 0.18], [0.66, 0.36]], 17, 0.5, [0, 1, 0]);
+  // building up to the finale
+  one(9.1, 'willow', -0.84, 0.62, 24, 0.62);
+  one(9.35, 'strobe', 0.86, 0.66, 24, 0.5);
+  one(9.4, 'senrin', 0.84, 0.32, 20, 0.6, 3);
+  one(9.60, 'peony', -0.80, 0.10, 16, 0.55, 0);
+  one(9.9, 'ring', 0.0, 0.86, 28, 0.6, 1);
+  pair(10.25, 'peony', 0.62, 0.0, 14, 0.55, 3);
+  pair(10.7, 'strobe', 0.86, 0.7, 24, 0.5);
+  one(10.32, 'palm', -0.86, 0.45, 22, 0.62);
+  one(10.45, 'chrysanthemum', 0.86, 0.3, 22, 0.62, 2);
+  chain(11.0, 'peony', [[-0.32, 0.86], [0, 0.88], [0.32, 0.86]], 28, 0.5, [1, 0, 1], 0.12);
+  one(11.05, 'peony', -0.86, 0.2, 18, 0.6, 1);
+  pair(11.4, 'crossette', 0.8, 0.22, 18, 0.55);
+  one(11.9, 'palm', -0.85, 0.45, 22, 0.62);
+  one(12.1, 'palm', 0.85, 0.45, 22, 0.62);
+  pair(11.7, 'peony', 0.86, 0.5, 24, 0.55, 1);
+  one(12.2, 'ring', 0.0, 0.86, 28, 0.6, 2);
+  pair(12.4, 'peony', 0.62, 0.76, 26, 0.55, 1);
+  pair(12.8, 'ring', 0.86, 0.12, 20, 0.55, 1); // a salvo framing the text shell's climb
+  one(13.05, 'ring', -0.86, 0.12, 20, 0.55, 1); // beside the text shell's burst
+  // 新春快乐 and the goat on it: only beside and below
+  one(13.6, 'strobe', -0.86, 0.7, 24, 0.5);
+  one(13.9, 'strobe', 0.86, 0.7, 24, 0.5);
+  pair(14.3, 'willow', 0.82, 0.1, 22, 0.6);
+  one(14.9, 'senrin', -0.84, 0.42, 22, 0.55, 3);
+  one(15.3, 'crossette', 0.84, 0.42, 22, 0.55);
+  pair(15.8, 'peony', 0.7, -0.08, 16, 0.55, 0);
+  one(16.2, 'ring', -0.86, 0.74, 24, 0.55, 1);
+  one(16.5, 'ring', 0.86, 0.74, 24, 0.55, 1);
+  pair(16.9, 'chrysanthemum', 0.8, 0.3, 22, 0.62, 2);
+  // the glyphs fall: a last few as the sky clears
+  pair(17.6, 'peony', 0.55, 0.8, 26, 0.6, 1);
+  one(18.2, 'saturn', 0.0, 0.84, 28, 0.62, 3);
+  pair(18.5, 'strobe', 0.85, 0.2, 22, 0.5);
+  SHOW_FILL.sort((a, b) => a[0] - b[0]);
+}
+const FILL_GAIN = 0.9;
+// Frame guard for the fill layer: over the last FT_WINDOW s, frames slower than FT_SLOW ms on
+// average drop one step (every other fill shell, then none), at most one step per FT_WINDOW;
+// below FT_OK ms for FT_BACK s it steps back up.
+const FT_WINDOW = 0.5;
+const FT_SLOW = 20;
+const FT_OK = 17.5;
+const FT_BACK = 1.0;
 const SHOW_TEXT_AT = 12.9;
 const SHOW_TEXT_FLIGHT = 1.3;
 const SHOW_TEXT = '新春快乐';
@@ -161,6 +249,13 @@ const COUNTDOWN_BURST = 3.0; // the 1 bursts here: start the show now
 const COUNTDOWN_TAIL = 2.0; // the burst sparks fade out over this
 const CD_FIT = 0.9; // widest a later numeral may be, as a fraction of the width of 三
 const CD_FIT_Y = 0.55; // its height shrinks by fit^this (keeps the brush stroke's body)
+// Then each numeral's width (only the width: stroke thickness and height stay): 三 as it is, 二
+// 18% wider (both strokes 18% longer, the short-over-long proportion kept), 一 at 75% of its width.
+// Spark counts follow the ink (CD_SPARKS), so 一 is not packed tighter for being narrower nor 二
+// thinned out for being wider: the cloud carries the most any numeral needs, and the sparks a
+// numeral has no room for fade out while flowing into it (and back in for the next one).
+const CD_WIDTH = [1, 1.18, 0.75];
+const CD_SPARKS = CD_WIDTH; // share of the base count shown in each numeral
 // Lights down for the countdown: the tree dims to TREE_DIM over DIM_IN, and comes back over DIM_OUT
 // from the burst of 一.
 const TREE_DIM = 0.22; // shader factor; reads as about 40% on screen (bloom and display gamma lift it)
@@ -215,7 +310,7 @@ function newSpec() {
 
 export class Fireworks {
   constructor({ capacity = 90000, dpr = 1, seed, density = 1 } = {}) {
-    this.capacity = Math.max(2000, capacity | 0);
+    this.capacity = this._poolCapacity = Math.max(2000, capacity | 0);
     this.dpr = dpr;
     this.density = density;
     this._rand = mulberry32(seed ?? (Math.random() * 2 ** 31) | 0);
@@ -224,20 +319,7 @@ export class Fireworks {
     this.textColors = [TEXT_GOLD, TEXT_WHITE];
     this._lastLook = -1;
 
-    this.array = new Float32Array(this.capacity * STRIDE);
-    this.buffer = new THREE.InterleavedBuffer(this.array, STRIDE);
-    this.buffer.setUsage(THREE.DynamicDrawUsage);
-    const geo = new THREE.BufferGeometry();
-    const attr = (name, size, offset) => geo.setAttribute(name, new THREE.InterleavedBufferAttribute(this.buffer, size, offset));
-    attr('position', 3, 0);
-    attr('aV', 4, 3);
-    attr('aC', 4, 7);
-    attr('aM', 4, 11);
-    attr('aP', 4, 15);
-    attr('aX', 4, 19);
-    attr('aT', 1, 23);
-    geo.setDrawRange(0, 0);
-    this.geometry = geo;
+    this.geometry = this._makePool();
 
     this.uniforms = {
       u_time: { value: 0 },
@@ -260,7 +342,7 @@ export class Fireworks {
       depthWrite: false,
       depthTest: true,
     });
-    this.object = new THREE.Points(geo, this.material);
+    this.object = new THREE.Points(this.geometry, this.material);
     this.object.frustumCulled = false;
     this.object.renderOrder = 10;
     this._maxPoint = 256;
@@ -288,6 +370,18 @@ export class Fireworks {
     this._ambient = false;
     this._nextAmbient = 0;
     this._showEnd = -Infinity;
+    this._showText = null;
+    this._thin = 0;
+    this._thinAt = -Infinity;
+    this._okFor = 0;
+    this._fillSkipped = 0;
+    this._ftWin = [];
+    this._ftSum = 0;
+    this._ftAvg = 0;
+    this._wallLast = null;
+    this._clobbered = 0;
+    // false: the frame guard never thins the fill layer (?fwguard=0, for measuring the full show)
+    this.frameGuard = !(typeof location !== 'undefined' && /[?&]fwguard=0\b/.test(location.search));
     this._camera = null;
     this._camPos = new THREE.Vector3(0, 7.5, 20);
     this._fwd = new THREE.Vector3(0, 0, -1);
@@ -304,6 +398,7 @@ export class Fireworks {
     this._cp = new THREE.Vector3();
     this._q = new THREE.Quaternion();
     this._vEnd = new THREE.Vector3();
+    this._tc = new THREE.Vector3();
     this._tmpA = new THREE.Vector3();
     this._tmpB = new THREE.Vector3();
     this._jView = new THREE.Vector3();
@@ -321,6 +416,11 @@ export class Fireworks {
   setDpr(dpr) {
     this.dpr = dpr;
     this._applyDpr();
+  }
+
+  setQuality({ capacity, density }) {
+    this.density = density;
+    this._poolCapacity = capacity;
   }
 
   // Star colours of the shells. A theme's own list (THEMES[id].fireworks) also brings its special
@@ -385,8 +485,16 @@ export class Fireworks {
 
   update(time, camera, pixelScale) {
     if (this._epoch === null) this._epoch = time;
+    this._watchFrames();
     if (this._txGoal) this._easeTextColors(Math.min(0.1, time - this.now));
     this.now = time;
+    // The density applies to new sparks. Replace the buffer only once its sparks have faded.
+    if (this._poolCapacity !== this.capacity && time > this._busyUntil && !this.showPlaying) {
+      this.geometry.dispose();
+      this.capacity = this._poolCapacity;
+      this.geometry = this.object.geometry = this._makePool();
+      this._cursor = this._rangeStart = this._high = 0;
+    }
     if (camera) {
       this._camera = camera;
       this._camPos.setFromMatrixPosition(camera.matrixWorld);
@@ -432,8 +540,9 @@ export class Fireworks {
     const gain = opts.gain ?? 1;
     const T = opts.flight ?? this._flightTime(from, to);
     const vEnd = this._rocket(from, to, this.now + delay, T, gain, type === 'palm' || type === 'horsetail');
-    this._fire('launch', { position: from.clone(), to: to.clone(), delay, flight: T, type, ambient: !!opts.ambient });
+    this._fire('launch', { position: from.clone(), to: to.clone(), delay, flight: T, type, ambient: !!opts.ambient, minor: !!opts.minor });
     const info = this._burstAt(to, type, {
+      minor: !!opts.minor,
       colors: opts.colors,
       scale: opts.scale ?? this._fitScale(),
       gain,
@@ -658,7 +767,16 @@ export class Fireworks {
     for (const it of SHOW) {
       this._enqueue({ at: t0 + it[0], show: true, kind: 'shell', type: it[1], u: it[2], v: it[3], d: it[4], scale: it[5], color: it[6] });
     }
-    this._enqueue({ at: t0 + SHOW_TEXT_AT, show: true, kind: 'text', text: opts.text || SHOW_TEXT, textOptions: opts.textOptions });
+    let n = 0;
+    for (const it of SHOW_FILL) {
+      this._enqueue({ at: t0 + it[0], show: true, fill: true, n: n++, kind: 'shell', type: it[1], u: it[2], v: it[3], d: it[4], scale: it[5], color: it[6] });
+    }
+    const text = opts.text || SHOW_TEXT;
+    this._enqueue({ at: t0 + SHOW_TEXT_AT, show: true, kind: 'text', text, textOptions: opts.textOptions });
+    // where the text will stand (see _clearOfText): its burst and the length of the line
+    this._showText = { burst: t0 + SHOW_TEXT_AT + SHOW_TEXT_FLIGHT, len: Math.max(1, [...text].length), custom: !!opts.textOptions };
+    this._thin = 0;
+    this._fillSkipped = 0;
     this._showEnd = t0 + duration;
     return duration;
   }
@@ -666,6 +784,14 @@ export class Fireworks {
   stopShow() {
     this._queue = this._queue.filter((it) => !it.show);
     this._showEnd = -Infinity;
+    this._showText = null;
+  }
+
+  // Seconds until the show's text shell bursts (null: no show, or it has burst a while ago).
+  get showTextIn() {
+    const T = this._showText;
+    const s = T ? T.burst - this.now : null;
+    return s !== null && s > -5 ? s : null;
   }
 
   get showPlaying() {
@@ -690,6 +816,10 @@ export class Fireworks {
       cursor: this._cursor,
       busyFor: Math.max(0, this._busyUntil - this.now),
       queued: this._queue.length,
+      overwritten: this._clobbered, // live sparks a wrapping ring buffer wrote over (0: big enough)
+      thin: this._thin, // frame guard step: 0 every fill shell, 1 every other, 2 none
+      fillSkipped: this._fillSkipped, // fill shells left out by the frame guard this show
+      frameMs: +this._ftAvg.toFixed(2),
     };
   }
 
@@ -713,10 +843,94 @@ export class Fireworks {
       this.text(it.text, { flight: SHOW_TEXT_FLIGHT, ...it.textOptions, delay });
       return;
     }
+    if (it.fill && (this._thin >= 2 || (this._thin === 1 && it.n % 2))) {
+      this._fillSkipped++;
+      return;
+    }
     const scale = it.scale * this._fitScale();
-    const to = this._framedPos(it.u, it.v + this._skyLift(), it.d, scale, new THREE.Vector3());
+    let u = it.u;
+    let v = it.v + this._skyLift();
+    if (it.fill) {
+      const p = this._clearOfText(u, v, it.d, scale, it.at + 1.3);
+      if (!p) {
+        this._fillSkipped++;
+        return;
+      }
+      [u, v] = p;
+    }
+    const to = this._framedPos(u, v, it.d, scale, new THREE.Vector3());
     const colors = it.color === undefined ? undefined : [this.palette[it.color % this.palette.length]];
-    this.launch({ to, type: it.type, scale, colors, delay });
+    this.launch({ to, type: it.type, scale, colors, delay, gain: it.fill ? FILL_GAIN : 1, minor: !!it.fill });
+  }
+
+  // A fill shell bursting while 新春快乐 is up (from a second before its burst until it falls)
+  // keeps out of the text and the goat standing on it: moved beside the text if the view has room
+  // there, else below it, else left out (null). Returns [u, v] (NDC).
+  _clearOfText(u, v, d, scale, burstAt) {
+    const T = this._showText;
+    const cam = this._camera;
+    if (!T || T.custom || !cam || burstAt < T.burst - 1 || burstAt > T.burst + TEXT_FLY + TEXT_HOLD + 0.4) return [u, v];
+    this._frame();
+    const asp = this._aspect;
+    const tan = this._tanHalf;
+    const c = this._textCentre(cam, this._tc).project(cam);
+    const land = this._shortLand(cam);
+    // text height in NDC (2 = the view), as text() sizes it; glyphs about 1.08 of the height wide
+    const dist = this._camPos.distanceTo(TREE);
+    const ratio = 1.08 * T.len;
+    const h = Math.min(land ? LAND_TEXT_H : 0.31, (2 * asp * (asp < 0.8 ? 0.68 : 0.8)) / ratio, 3.2 / (dist * tan));
+    const hw = (h * ratio) / 2 / asp + 0.05;
+    const bottom = c.y - h / 2 - 0.05;
+    const top = c.y + h * (LAND_GOAT + 0.2); // the goat's head
+    const ry = (BURST_R * scale) / ((this._camDistH + d) * tan);
+    const rx = ry / asp;
+    const clear = (uu, vv) => Math.abs(uu - c.x) >= hw + rx || vv + ry <= bottom || vv - ry >= top;
+    if (clear(u, v)) return [u, v];
+    const side = Math.sign(u - c.x) || 1;
+    const us = c.x + side * (hw + rx);
+    if (Math.abs(us) <= 0.95 - rx) return [us, v];
+    const vb = bottom - ry;
+    if (vb >= -0.3) return [u, vb];
+    return null;
+  }
+
+  // Frame guard (see FT_SLOW): the mean frame time over the last FT_WINDOW s of wall-clock time.
+  _watchFrames() {
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const dt = now - (this._wallLast ?? now);
+    this._wallLast = now;
+    const W = this._ftWin;
+    // a hidden tab or a stall is no measure of the frame rate
+    if (!(dt > 0) || dt > 250) {
+      W.length = 0;
+      this._ftSum = 0;
+      return;
+    }
+    W.push(now, dt);
+    this._ftSum += dt;
+    while (W.length > 2 && now - W[0] > FT_WINDOW * 1000) {
+      this._ftSum -= W[1];
+      W.splice(0, 2);
+    }
+    const n = W.length / 2;
+    this._ftAvg = this._ftSum / n;
+    if (now - W[0] < FT_WINDOW * 800 || !this.showPlaying || this.frameGuard === false) return;
+    if (this._ftAvg > FT_SLOW) {
+      this._okFor = 0;
+      if (this._thin < 2 && now - this._thinAt > FT_WINDOW * 1000) {
+        this._thin++;
+        this._thinAt = now;
+        console.log(`[glt] show: frames at ${this._ftAvg.toFixed(1)} ms, fill shells ${this._thin === 1 ? 'halved' : 'off'}`);
+      }
+    } else if (this._ftAvg < FT_OK && this._thin > 0) {
+      this._okFor += dt;
+      if (this._okFor > FT_BACK * 1000) {
+        this._thin--;
+        this._okFor = 0;
+        this._thinAt = now;
+        console.log(`[glt] show: frames at ${this._ftAvg.toFixed(1)} ms, fill shells ${this._thin === 1 ? 'halved' : 'back'}`);
+      }
+    } else this._okFor = 0;
   }
 
   _ambientShell() {
@@ -864,6 +1078,23 @@ export class Fireworks {
     return S;
   }
 
+  _makePool() {
+    this.array = new Float32Array(this.capacity * STRIDE);
+    this.buffer = new THREE.InterleavedBuffer(this.array, STRIDE);
+    this.buffer.setUsage(THREE.DynamicDrawUsage);
+    const geo = new THREE.BufferGeometry();
+    const attr = (name, size, offset) => geo.setAttribute(name, new THREE.InterleavedBufferAttribute(this.buffer, size, offset));
+    attr('position', 3, 0);
+    attr('aV', 4, 3);
+    attr('aC', 4, 7);
+    attr('aM', 4, 11);
+    attr('aP', 4, 15);
+    attr('aX', 4, 19);
+    attr('aT', 1, 23);
+    geo.setDrawRange(0, 0);
+    return geo;
+  }
+
   _reserve(n) {
     if (this._cursor + n > this.capacity) {
       this._flush();
@@ -878,11 +1109,14 @@ export class Fireworks {
 
   _emit(S) {
     const n = Math.min(S.n, this.capacity);
+    const hi = this._high;
     const i0 = this._reserve(n);
     const a = this.array;
     const t0 = S.t0 - this._epoch;
+    const tNow = this.now - this._epoch;
     for (let s = 0; s < n; s++) {
       const o = (i0 + s) * STRIDE;
+      if (i0 + s < hi && a[o + 23] + a[o + 10] + a[o + 15] > tNow) this._clobbered++;
       a[o] = S.px;
       a[o + 1] = S.py;
       a[o + 2] = S.pz;
@@ -1241,9 +1475,10 @@ export class Fireworks {
         life = this._peony(c);
     }
     const distance = pos.distanceTo(this._camPos);
-    this._fire('burst', { position: pos.clone(), type, scale: o.scale, delay: o.delay, distance, ambient: !!o.ambient, life, crackle: !!o.crackle });
+    // minor: a fill shell of the show (main.js plays it softer and gives way to the main ones)
+    this._fire('burst', { position: pos.clone(), type, scale: o.scale, delay: o.delay, distance, ambient: !!o.ambient, minor: !!o.minor, life, crackle: !!o.crackle });
     if (c.crackleAt < Infinity) {
-      this._fire('crackle', { position: pos.clone(), delay: o.delay + c.crackleAt, distance, ambient: !!o.ambient, type, scale: o.scale, life: life - c.crackleAt });
+      this._fire('crackle', { position: pos.clone(), delay: o.delay + c.crackleAt, distance, ambient: !!o.ambient, minor: !!o.minor, type, scale: o.scale, life: life - c.crackleAt });
     }
     return { life };
   }
@@ -1995,6 +2230,7 @@ export class Fireworks {
 
   // ------------------------------------------------------------------ countdown
 
+  // base spark count of a numeral (三 shows exactly this many)
   _cdCount(density = this.density) {
     return Math.round(clamp(2300 * density, 900, 2600));
   }
@@ -2004,8 +2240,11 @@ export class Fireworks {
   // ordered top to bottom in thin bands, left to right within a band: a slice of one stroke maps
   // onto a slice of the next, so the sparks slide along the horizontal strokes and the strokes
   // merge (三's middle stroke splits into the two of 二, those close into the one of 一).
-  async _countdownCloud(digits, n) {
-    const key = digits.join('') + ':' + n;
+  async _countdownCloud(digits, base) {
+    const key = digits.join('') + ':' + base;
+    // sparks in the cloud, and how many of them each numeral (and the burst of 一) shows
+    const shown = digits.map((_, i) => Math.round(base * (CD_SPARKS[i] ?? 1)));
+    const n = Math.max(base, ...shown);
     // a cloud drawn while the brush font was still missing is redrawn once the font has come
     if (this._cd?.key === key && (this._cd.fontOk || !document.fonts?.check(`${COUNTDOWN_FONT.weight} 100px "${COUNTDOWN_FONT.family}"`, digits.join('')))) return this._cd;
     if (typeof document === 'undefined') return null;
@@ -2035,9 +2274,12 @@ export class Fireworks {
     // brush-like body rather than turning into a thin line.
     const fits = sets.map((g, i) => (i === 0 ? [1, 1] : [Math.min(1, (CD_FIT * sets[0].wPx) / g.wPx), 0]));
     for (const f of fits) f[1] = Math.pow(f[0], CD_FIT_Y);
-    // Same spark count in every numeral, so 一 packs them far tighter than 三. Dim the denser ones
-    // only a little (ink area ~ step^2): 一 should read full and a touch brighter, not empty.
-    const dens = sets.map((g, i) => Math.pow((g.step * Math.sqrt(fits[i][0] * fits[i][1])) / maxStep, 0.45));
+    fits.forEach((f, i) => (f[0] *= CD_WIDTH[i] ?? 1));
+    // Spark spacing (ink area ~ step^2 per spark) differs between the numerals, so 一 packs them far
+    // tighter than 三. Dim the denser ones only a little: 一 should read full and a touch brighter,
+    // not empty. Each numeral shows shown[i] of the n sparks sampled over its ink.
+    // (steps are of n points; the spacing of the shown ones is the same as with `base` points)
+    const dens = sets.map((g, i) => Math.pow((g.step * Math.sqrt(fits[i][0] * fits[i][1] * (n / shown[i]))) / (maxStep * Math.sqrt(n / base)), 0.45));
     const r = this._rand;
     const band = Math.max(8, Math.round(Math.sqrt(n) * 0.8));
     const local = sets.map((g, si) => {
@@ -2066,6 +2308,31 @@ export class Fireworks {
     const D = new Float32Array(n * 4);
     const E = new Float32Array(n * 4);
     const G = new Float32Array(n * 3);
+    // which numerals a spark is lit in (三, 二, 一, the burst): a random shown[i] of the n each
+    const V = new Float32Array(n * 4);
+    const lit = (m) => {
+      const idx = Array.from({ length: n }, (_, i) => i);
+      for (let i = n - 1; i > 0; i--) {
+        const j = Math.floor(r() * (i + 1));
+        [idx[i], idx[j]] = [idx[j], idx[i]];
+      }
+      const on = new Uint8Array(n);
+      for (let i = 0; i < Math.min(m, n); i++) on[idx[i]] = 1;
+      return on;
+    };
+    const L = digits.map((_, i) => lit(shown[i]));
+    // the burst: the sparks of 一 and enough others (they light up as it bursts) to make `base`
+    const B4 = L[L.length - 1].slice();
+    let more = base - B4.reduce((a, b) => a + b, 0);
+    for (let i = 0; i < 20 * n && more > 0; i++) {
+      const j = Math.floor(r() * n);
+      if (!B4[j]) {
+        B4[j] = 1;
+        more--;
+      }
+    }
+    L.push(B4);
+    for (let i = 0; i < n; i++) V.set([L[0][i], L[1][i], L[2][i], L[3][i]], i * 4);
     const depth = 0.06;
     for (let i = 0; i < n; i++) {
       const [a, b, c] = local;
@@ -2090,6 +2357,7 @@ export class Fireworks {
     geo.setAttribute('aD', new THREE.BufferAttribute(D, 4));
     geo.setAttribute('aE', new THREE.BufferAttribute(E, 4));
     geo.setAttribute('aG', new THREE.BufferAttribute(G, 3));
+    geo.setAttribute('aL', new THREE.BufferAttribute(V, 4));
     const U = this.uniforms;
     const uniforms = {
       u_time: U.u_time,
@@ -2133,7 +2401,7 @@ export class Fireworks {
       this._cd.points.material.dispose();
     }
     this.object.add(points);
-    this._cd = { key, points, uniforms, step: step / H, fontOk };
+    this._cd = { key, points, uniforms, step: (step / H) * Math.sqrt(n / base), fontOk };
     return this._cd;
   }
 

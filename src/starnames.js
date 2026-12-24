@@ -8,7 +8,7 @@
 // aside from the crown, fade towards the edges of the view, and step back for the fireworks show.
 //
 // URL: ?stars switches it on at load (stills).
-import * as THREE from 'three';
+import * as THREE from '../vendor/three.module.min.js';
 import { eqToWorld, galToEq } from './scenery.js';
 import { CROWN } from './tree.js';
 import { THEMES } from './themes.js';

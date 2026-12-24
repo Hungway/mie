@@ -19,7 +19,7 @@
 // URL, for stills:
 //   ?meteor        keep a meteor on screen; with ?still it is frozen mid-flight
 //   ?meteor=0.7    the same, frozen at that point of its flight (0 = just lit, 1 = burnt out)
-import * as THREE from 'three';
+import * as THREE from '../vendor/three.module.min.js';
 import { CROWN } from './tree.js';
 import { mulberry32, clamp } from './util.js';
 

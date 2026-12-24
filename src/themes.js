@@ -18,6 +18,16 @@
 //                 partner, the gold accent and how often a shell gets that gold accent
 //                 (goldShare, 0..1)
 //   textColors    [main, highlight] of the 三·二·一 countdown and the 新春快乐 text firework
+//
+// Page interface (main.js turns these into the --ui-* variables of style.css and music.css):
+//   ui            main text and icons (also the star names)
+//   uiTone.bright button labels, the slider knob, rings around the chosen swatch
+//          line   rgb of borders, separators and selected fills (drawn at fixed alphas)
+//          glow   rgb of halos
+//          text   the letter's body
+//          title  新春快乐 gradient, top to bottom; titleGlow its halo
+//   Secondary and faint text are mixed from ui toward the panel's ink at fixed ratios, so every
+//   theme keeps the same contrast.
 
 export const THEMES = {
   gilded: {
@@ -55,6 +65,14 @@ export const THEMES = {
     horizonGlow: [0.007, 0.0045, 0.003],
     band: [0.006, 0.0058, 0.012],
     ui: '#f2d29b',
+    uiTone: {
+      bright: '#f8e5c0',
+      line: [242, 210, 155],
+      glow: [255, 190, 110],
+      text: '#f4e6cf',
+      title: ['#fff6df', '#f4d595', '#cf9650'],
+      titleGlow: [255, 180, 110],
+    },
     // champagne gold, warm white, silver, soft amber, then pastel lantern hues (gold is the theme)
     fireworks: [
       [2.3, 1.62, 0.8],
@@ -123,6 +141,14 @@ export const THEMES = {
     horizonGlow: [0.008, 0.0035, 0.0045],
     band: [0.007, 0.005, 0.011],
     ui: '#f3c2cc',
+    uiTone: {
+      bright: '#fbe1e6',
+      line: [240, 182, 196],
+      glow: [250, 140, 172],
+      text: '#f6e5e7',
+      title: ['#fff2f4', '#f5c1cd', '#d07a95'],
+      titleGlow: [250, 140, 170],
+    },
     // rose and pearl white first, then blush, plum rose, pale pink, silver and coral rose
     fireworks: [
       [2.5, 0.8, 1.25],
@@ -191,6 +217,14 @@ export const THEMES = {
     horizonGlow: [0.004, 0.006, 0.006],
     band: [0.005, 0.007, 0.011],
     ui: '#d9ece4',
+    uiTone: {
+      bright: '#effaf5',
+      line: [184, 224, 210],
+      glow: [128, 214, 190],
+      text: '#e7f2ed',
+      title: ['#f7fffb', '#cdeadf', '#7fbfaa'],
+      titleGlow: [120, 210, 185],
+    },
     // jade and moon white first, then aqua, pale jade, silver, teal and sky
     fireworks: [
       [0.85, 2.35, 1.6],
@@ -261,6 +295,14 @@ export const THEMES = {
     horizonGlow: [0.0085, 0.0042, 0.0098],
     band: [0.0085, 0.0055, 0.0155],
     ui: '#e2d0f6',
+    uiTone: {
+      bright: '#f2e9fc',
+      line: [212, 192, 244],
+      glow: [178, 140, 246],
+      text: '#ede5f6',
+      title: ['#fcf8ff', '#dfcdf6', '#a283d8'],
+      titleGlow: [176, 136, 245],
+    },
     // fireworks: lilac and moon white first, then orchid, periwinkle, pale lilac, rose champagne
     // and violet
     fireworks: [

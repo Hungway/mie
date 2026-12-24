@@ -7,7 +7,7 @@
 //   When frames stay slow the scene steps itself down (see _watchSpeed); a tier change made that
 //   way emits 'qualitychange' { id, auto: true }.
 // URL: ?meteor[=progress] keeps a shooting star on screen for stills (see meteors.js).
-import * as THREE from 'three';
+import * as THREE from '../vendor/three.module.min.js';
 import { generateTree, GLYPHS, NOTE, CROWN, SCENES, SCENE_ATLAS, paintScenes } from './tree.js';
 import { generateScenery, generateSkyStars, milkyWayFrame, magellanicDirs, SKY, FACING } from './scenery.js';
 import { Meteors } from './meteors.js';
@@ -25,6 +25,10 @@ const TARGET = new THREE.Vector3(0, 4.8, 0);
 const INTRO_LENGTH = 7.4;
 // 流畅 has to be genuinely light (weak GPUs such as car head units): about 45% of 精细's points.
 const DENSITY_CAP = { low: 0.45 };
+const FIREWORKS_QUALITY = {
+  low: { capacity: 100000, density: 0.7 },
+  full: { capacity: 130000, density: 1 },
+};
 const LOWER = { high: 'medium', medium: 'low' };
 const SLOW_MS = 25; // smoothed frame time that counts as too slow
 
@@ -78,6 +82,7 @@ export class Experience {
     this.listeners = {};
 
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, powerPreference: 'high-performance' });
+    window.__gltDiag?.mark('renderer');
     this.renderer.autoClear = false;
     this.renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
     this.renderer.toneMapping = THREE.NoToneMapping;
@@ -107,7 +112,24 @@ export class Experience {
     this.scene.add(this.meteors.object);
     this._resize();
     this._initFireworks();
-    window.addEventListener('resize', () => this._resize());
+    let { innerWidth, innerHeight } = window;
+    window.addEventListener('resize', () => {
+      ({ innerWidth, innerHeight } = window);
+      this._resize();
+    });
+    // iOS 26 in the Home Screen app starts the web view a status bar short and grows it once the
+    // root (100vh, see style.css) is taller than it. If the browser misses the resize event, or
+    // the view grows while the page is on screen, re-check and reuse the normal resize path (the
+    // canvas, the camera and the turned layout all listen to it).
+    const check = () => {
+      if (innerWidth !== window.innerWidth || innerHeight !== window.innerHeight) {
+        window.dispatchEvent(new Event('resize'));
+      }
+    };
+    if (navigator.standalone || matchMedia('(display-mode: standalone)').matches) {
+      for (const delay of [400, 900, 1500, 3000]) setTimeout(check, delay);
+    }
+    document.addEventListener('visibilitychange', check);
     this.clock = new THREE.Clock();
     this._loop = this._loop.bind(this);
     requestAnimationFrame(this._loop);
@@ -319,14 +341,15 @@ export class Experience {
   _initFireworks() {
     import('./fireworks.js')
       .then(({ Fireworks }) => {
-        const low = this.quality.id === 'low';
-        const fw = new Fireworks({ capacity: low ? 50000 : 90000, density: low ? 0.7 : 1, dpr: this.u.u_dpr.value });
+        const fx = FIREWORKS_QUALITY[this.quality.id] ?? FIREWORKS_QUALITY.full;
+        const fw = new Fireworks({ ...fx, dpr: this.u.u_dpr.value });
         fw.setPalette(THEMES[this.themeId].fireworks);
         fw.object.frustumCulled = false;
         // The module usually arrives while the tree is growing: compile its shader in the
         // background first, so adding it does not stall a frame of the intro.
         const ready = this.renderer.compileAsync ? this.renderer.compileAsync(fw.object, this.camera, this.scene) : Promise.resolve();
         return ready.catch(() => {}).then(() => {
+          fw.setQuality(FIREWORKS_QUALITY[this.quality.id] ?? FIREWORKS_QUALITY.full);
           fw.setDpr(this.u.u_dpr.value);
           this.scene.add(fw.object);
           this.fireworks = fw;
@@ -781,6 +804,7 @@ export class Experience {
 
   _applyQuality(q) {
     this.quality = q;
+    this.fireworks?.setQuality(FIREWORKS_QUALITY[q.id] ?? FIREWORKS_QUALITY.full);
     this.u.u_sizeBoost.value = q.sizeBoost;
     this.post.setCheap(q.id === 'low');
     this._build();
@@ -968,6 +992,10 @@ export class Experience {
     this.post.end(this.time);
 
     this._frames = (this._frames || 0) + 1;
+    if (this._frames === 1) {
+      window.__gltDiag?.mark('firstframe');
+      if (!this.waiting && !this.frozen) window.__gltDiag?.mark('intro');
+    }
     // the first frames compile the shaders and upload the buffers
     if (this._frames <= 2) performance.measure('glt:render' + this._frames, { start: tr, end: performance.now() });
     if (this._frames === 2) this._emit('firstframe');

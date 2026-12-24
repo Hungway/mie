@@ -3,6 +3,10 @@ import { THEMES, THEME_ORDER, QUALITY } from './themes.js';
 import { Sound, TRACKS } from './audio.js';
 import { loadMoreFonts, fontReady, registerWorker } from './load.js';
 
+// start-up milestones for the watch in index.html (the fallback line and the ?diag readout)
+const mark = (name) => window.__gltDiag?.mark(name);
+mark('module');
+
 const DEFAULT_CARD = {
   title: '新春快乐',
   showTitle: true,
@@ -96,6 +100,9 @@ const exp = new Experience($('scene'), {
   theme: store.get('glt.theme'),
   quality: qualityId(store.get('glt.quality')) ?? undefined,
 });
+exp.on('introstart', () => mark('intro'));
+exp.on('reveal', () => mark('title'));
+exp.on('introdone', () => mark('introdone'));
 
 // The first piece: ?track=1..n in the link, else the one picked last time
 // (music-ui.js keeps that in 'glt.track' as a 0-based index).
@@ -241,8 +248,72 @@ const FALL = {
   ring: { g: 0.18, at: 0.25, len: () => 1.5 },
   saturn: { g: 0.2, at: 0.25, len: () => 1.6 },
 };
+// The show fires about three times as many shells as it used to (fireworks.js SHOW_FILL), so the
+// sound is rationed. Reservations cover the scheduled playback interval in seconds.
+//  - regular reports fade out within BOOM_LENGTH (fill: FILL_LENGTH) and use up to three voices;
+//    the fourth is reserved for the countdown and greeting. The three belong to the main shells:
+//    a fill report is only heard while fewer than FILL_ROOM reports sound at all, so it can never
+//    take the voice a main shell (the jellyfish, the willow, the finale) is about to claim. Fill
+//    reports less than BOOM_CLOSE s from another report are left out too, so a salvo is heard as one.
+//  - every show report is a little softer than before (SHOW_BOOM), fill shells softer still
+//    (FILL_BOOM; most of them are far off, so their distance takes off more)
+//  - falls, sizzles and crackles: over TAIL_VOICES, omit fill tails and turn down the main ones
+//  - 新春快乐 (and the burst of the countdown's 一): its report and the firecracker string keep their level; other reports within
+//    TEXT_CLEAR s of it are halved (fill ones left out), so the greeting stands out
+const BOOM_VOICES = 4;
+const BOOM_LENGTH = 1.25;
+const FILL_LENGTH = 0.9;
+const FILL_ROOM = 2; // reports sounding (main and fill) under which a fill report is heard
+const BOOM_CLOSE = 0.12;
+const SHOW_BOOM = 0.85;
+const FILL_BOOM = 0.55;
+const TAIL_VOICES = 5;
+const FILL_TAIL = 0.5;
+const TEXT_CLEAR = 0.7;
+const voices = { boom: [], tail: [] }; // [start, end(, minor)] of what is sounding or scheduled
+const clock = () => performance.now() / 1000;
+// `minor` (0 main, 1 fill): count only that kind; omitted: count all
+function sounding(list, at, len, now = clock(), minor) {
+  for (let i = list.length - 1; i >= 0; i--) if (list[i][1] < now) list.splice(i, 1);
+  let n = 0;
+  for (const [a, b, m] of list) if ((minor === undefined || m === minor) && a < at + len && b > at) n++;
+  return n;
+}
+// Room for a fall / sizzle / crackle of `len` s from `t` s on: the gain factor, 0 to leave it out.
+function tailRoom(e, t, len) {
+  if (!showing || e.ambient) return 1;
+  const at = clock() + t;
+  const n = sounding(voices.tail, at, Math.min(len, 1.5));
+  if (n >= TAIL_VOICES && e.minor) return 0;
+  const k = e.minor ? FILL_TAIL : n >= TAIL_VOICES ? 0.7 : 1;
+  voices.tail.push([at, at + len]);
+  return k;
+}
 let lastBoom = '';
+// The show's gain for a report at `t` s from now: 0 to leave it out (see BOOM_VOICES).
+function boomRoom(e, t, len) {
+  const now = sound.ctx?.currentTime ?? clock();
+  const at = now + t;
+  const tIn = exp.fireworks?.showTextIn;
+  const nearText = tIn != null && Math.abs(tIn - t) < TEXT_CLEAR;
+  if (e.minor) {
+    if (nearText || sounding(voices.boom, at, len, now) >= FILL_ROOM) return 0;
+    if (voices.boom.some(([a]) => Math.abs(a - at) < BOOM_CLOSE)) return 0;
+    voices.boom.push([at, at + len, 1]);
+    return FILL_BOOM;
+  }
+  if (sounding(voices.boom, at, len, now, 0) >= BOOM_VOICES - 1) return 0;
+  voices.boom.push([at, at + len, 0]);
+  return SHOW_BOOM * (nearText ? 0.5 : 1);
+}
 function boom(e, d, big) {
+  const delay = when(e, d);
+  const limited = showing && e.type !== 'text' && e.type !== 'countdown';
+  const duration = limited ? (e.minor ? FILL_LENGTH : BOOM_LENGTH) : 0;
+  const rate = big ? rnd(0.9, 1.06) : rnd(0.92, 1.1);
+  // Buffer sources play for another 10 ms after their fade; include that in the reservation.
+  const room = limited ? boomRoom(e, delay, (duration + 0.01) / rate) : 1;
+  if (room <= 0) return;
   // two takes of each size, alternated at random, never the same take twice in a row
   const takes = big ? ['firework-burst-big', 'firework-burst-big-2'] : ['firework-burst-small', 'firework-burst-small-2'];
   let name = pick(takes);
@@ -251,9 +322,10 @@ function boom(e, d, big) {
   // small-charge shells (strobe, senrin) report a little lighter
   const soft = /strobe|senrin/.test(e.type || '') ? 0.8 : 1;
   sound.play(name, {
-    delay: when(e, d),
-    gain: level(d) * rnd(0.8, 1) * mix(e) * soft,
-    rate: big ? rnd(0.9, 1.06) : rnd(0.92, 1.1),
+    delay,
+    gain: level(d) * rnd(0.8, 1) * mix(e) * soft * room,
+    rate,
+    duration,
     pan: 0.7 * exp.panFor(e.position),
     lp: muffle(d),
   });
@@ -278,11 +350,12 @@ function wireFireworkSound(fw) {
     const life = e.life || 2.5;
     const f = FALL[type];
     // afterglows are only for shells near enough to hear them; falls carry further
-    if (f && (f.g > 0.3 || !e.ambient)) {
+    const fk = f && (f.g > 0.3 || !e.ambient) && (!e.minor || f.g > 0.5) ? tailRoom(e, t + f.at, Math.max(0.8, f.len(life))) : 0;
+    if (fk > 0) {
       const len = Math.max(0.8, f.len(life));
       sound.play('firework-fall', {
         delay: t + f.at * rnd(0.85, 1.15),
-        gain: f.g * level(d) * mix(e) * rnd(0.8, 1.05),
+        gain: f.g * level(d) * mix(e) * rnd(0.8, 1.05) * fk,
         rate: rnd(0.9, 1.1),
         offset: rnd(0, 0.3),
         duration: len,
@@ -291,11 +364,12 @@ function wireFireworkSound(fw) {
         lp,
       });
     }
-    if (type === 'strobe') {
+    const sk = type === 'strobe' ? tailRoom(e, t + 0.4, Math.max(1.2, Math.min(life - 0.4, 2.9))) : 0;
+    if (sk > 0) {
       const len = Math.max(1.2, Math.min(life - 0.4, 2.9));
       sound.play('firework-strobe', {
         delay: t + rnd(0.38, 0.5),
-        gain: 0.95 * level(d) * mix(e) * rnd(0.85, 1.05),
+        gain: 0.95 * level(d) * mix(e) * rnd(0.85, 1.05) * sk,
         rate: rnd(0.9, 1.1),
         offset: rnd(0, 0.25),
         duration: len,
@@ -314,7 +388,9 @@ function wireFireworkSound(fw) {
   fw.on('crackle', (e) => {
     const d = e.distance ?? exp.distanceTo(e.position);
     const o = { delay: when(e, d), pan: 0.7 * exp.panFor(e.position), lp: muffle(d) };
-    const k = level(d) * mix(e);
+    const room = tailRoom(e, o.delay, 1.2);
+    if (room <= 0) return;
+    const k = level(d) * mix(e) * room;
     switch (e.type) {
       case 'crackle': // 龙蛋: the whole cloud crackles
         sound.play('firework-dragon', { ...o, gain: 1.0 * k * rnd(0.85, 1.05), rate: rnd(0.9, 1.1), offset: rnd(0, 0.05) });
@@ -528,11 +604,43 @@ import('./music-ui.js')
 
 // 配色
 const themesBox = $('themes');
+// The page's interface colours follow the theme (themes.js: ui, uiTone); style.css registers them
+// as colours, so a change of theme fades them over 0.3 s. Secondary and faint text are the main
+// colour mixed toward the panel's ink at fixed ratios: the same contrast in every theme.
+const UI_INK = [11, 13, 23];
+const hexRgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+const rgbHex = (c) => '#' + c.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('');
+const towardInk = (rgb, k) => rgbHex(rgb.map((v, i) => UI_INK[i] + (v - UI_INK[i]) * k));
+const rgba = (c, a) => `rgba(${c.join(', ')}, ${a})`;
+function applyUiTone(t) {
+  const u = t.uiTone || THEMES.gilded.uiTone;
+  const main = hexRgb(t.ui);
+  const vars = {
+    '--ui': t.ui,
+    '--ui-bright': u.bright,
+    '--ui-soft': towardInk(main, 0.72),
+    '--ui-faint': towardInk(main, 0.62),
+    '--ui-line': rgba(u.line, 0.24),
+    '--ui-line-strong': rgba(u.line, 0.56),
+    '--ui-dim': rgba(u.line, 0.34),
+    '--ui-fill': rgba(u.line, 0.15),
+    '--ui-glow': rgba(u.glow, 0.38),
+    '--ui-glow-soft': rgba(u.glow, 0.2),
+    '--text': u.text,
+    '--title-hi': u.title[0],
+    '--title-mid': u.title[1],
+    '--title-lo': u.title[2],
+    '--title-glow': rgba(u.titleGlow, 0.42),
+    '--title-glow-soft': rgba(u.titleGlow, 0.2),
+  };
+  const st = document.documentElement.style;
+  for (const k in vars) st.setProperty(k, vars[k]);
+}
 function markTheme() {
   const t = THEMES[exp.themeId];
   for (const s of themesBox.children) s.classList.toggle('active', s.dataset.theme === exp.themeId);
   $('theme-name').textContent = t.name;
-  document.documentElement.style.setProperty('--ui', t.ui);
+  applyUiTone(t);
 }
 for (const id of THEME_ORDER) {
   const t = THEMES[id];
@@ -546,6 +654,7 @@ for (const id of THEME_ORDER) {
   b.addEventListener('click', () => {
     exp.setTheme(id);
     store.set('glt.theme', id);
+    document.documentElement.classList.add('ui-ease'); // fade from here on, not at load
     markTheme();
   });
   themesBox.appendChild(b);

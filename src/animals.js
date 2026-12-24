@@ -19,7 +19,7 @@
 //     (leg: 'hn' | 'hf' | 'fn' | 'ff', near / far hind / fore; position: world THREE.Vector3, reused;
 //     strength 0..1 from the leg and how far in view the hoof is). Live on the scene clock only:
 //     never while frozen, after a jump or while the page is hidden. Returns an unsubscribe.
-import * as THREE from 'three';
+import * as THREE from '../vendor/three.module.min.js';
 import { NB, ANIMAL_VS, ANIMAL_FS, DUST_VS, DUST_FS } from './animals-shaders.js';
 import { mulberry32, clamp, lerp, smoothstep } from './util.js';
 
@@ -153,7 +153,19 @@ const HORSE_HIND = [[-0.48, 0.79], [-0.34, 0.565], [-0.53, 0.35], [-0.525, 0.105
 // a straight post. One flexion f (0 = the most open the gallop takes it, 1 = folded) sets both
 // joints' inner angles (deg, piecewise linear through the keys).
 const HIND_FLEX = { f: [0, 0.3, 0.65, 1], stifle: [150, 130, 102, 80], hock: [160, 140, 100, 68] };
-const HORSE_TAIL = [[-0.6, 0.93], [-0.82, 0.985], [-1.08, 0.995], [-1.36, 0.955], [-1.66, 0.895]];
+// Tail: the dock (bone, rides on the hip, set out a little above level) and the hair hanging from
+// its end, TAIL_SEGS links of TAIL_LINK (rest pose: straight back, a little below level). The
+// links are posed by a small spring chain each frame (Animals._tailSim): streaming back in the
+// wind of the gallop, falling towards the hocks when the pegasus slows.
+const HORSE_TAIL = [[-0.6, 0.93], [-0.82, 0.985]];
+const TAIL_SEGS = 6;
+const TAIL_LINK = 0.13;
+const TAIL_REST = 0.06; // rest pose of the hair, radians below level
+for (let i = 0; i < TAIL_SEGS; i++) {
+  const [x, y] = HORSE_TAIL[HORSE_TAIL.length - 1];
+  HORSE_TAIL.push([x - TAIL_LINK * Math.cos(TAIL_REST), y - TAIL_LINK * Math.sin(TAIL_REST)]);
+}
+const TAIL_BONE = 21; // the dock; the hair links are TAIL_BONE + 1 ..
 const HORSE_BONES = resolveBones([
   ['hip', -1, [-0.4, 0.86], [0.02, 0.92]],
   ['chest', 0, [0.02, 0.92], [0.4, 0.95]],
@@ -164,10 +176,7 @@ const HORSE_BONES = resolveBones([
   ...legBones('ff', 1, HORSE_FORE), // 9-12 far fore
   ...legBones('hn', 0, HORSE_HIND), // 13-16 near hind
   ...legBones('hf', 0, HORSE_HIND), // 17-20 far hind
-  ['t0', 0, HORSE_TAIL[0], HORSE_TAIL[1]],
-  ['t1', 21, HORSE_TAIL[1], HORSE_TAIL[2]],
-  ['t2', 22, HORSE_TAIL[2], HORSE_TAIL[3]],
-  ['t3', 23, HORSE_TAIL[3], HORSE_TAIL[4]],
+  ...HORSE_TAIL.slice(1).map((p1, i) => ['t' + i, i ? -2 : 0, HORSE_TAIL[i], p1]), // 21 dock, 22-27 hair
 ]);
 // Barrel, neck and head in one outline, counter-clockwise from the point of the buttock: high
 // withers, a short back, deep chest, belly rising to the flank, small wedge head.
@@ -229,6 +238,29 @@ function gallopKeys(fore, sweep) {
 // footfalls in the stride: LH, RH, LF, RF (the near side, +z, is the horse's right)
 const GALLOP_OFF = { hn: 0.1, hf: 0.0, fn: 0.42, ff: 0.32 };
 const HORSE_V = 3.6; // nominal flight speed, rig units (withers heights) a second
+// Speed over the pass (fractions of the pass time, which stays as it was): in fast from the left,
+// easing down from HORSE_EASE[0] to [1] into a slow canter high over the tree (HORSE_EASE[4] of
+// the cruise), away again from [2], at full gallop by [3]. The stride keeps its rhythm (onHoof);
+// only its length follows the speed. HORSE_PROF: the path fraction over the pass (table).
+const HORSE_EASE = [0.1, 0.34, 0.6, 0.82, 0.12];
+const HORSE_PROF = (() => {
+  const n = 256;
+  const s = (t) => 1 - (1 - HORSE_EASE[4]) * smoothstep(HORSE_EASE[0], HORSE_EASE[1], t) * (1 - smoothstep(HORSE_EASE[2], HORSE_EASE[3], t));
+  const u = new Float64Array(n + 1);
+  for (let i = 1; i <= n; i++) u[i] = u[i - 1] + (s((i - 1) / n) + s(i / n)) / (2 * n);
+  const mean = u[n];
+  for (let i = 0; i <= n; i++) u[i] /= mean;
+  return { n, u, speed: (t) => s(clamp(t, 0, 1)) / mean };
+})();
+// Path fraction and speed (1 = the mean) at pass time tau (0..1), into out[0], out[1].
+function horseProfile(tau, out) {
+  const P = HORSE_PROF;
+  const x = clamp(tau, 0, 1) * P.n;
+  const i = Math.min(P.n - 1, Math.floor(x));
+  out[0] = P.u[i] + (P.u[i + 1] - P.u[i]) * (x - i);
+  out[1] = P.speed(tau);
+  return out;
+}
 
 const GOAT_FORE = [[0.3, 0.74], [0.27, 0.52], [0.29, 0.28], [0.3, 0.0]];
 const GOAT_HIND = [[-0.36, 0.82], [-0.27, 0.56], [-0.43, 0.32], [-0.4, 0.0]];
@@ -763,42 +795,63 @@ function buildHorse(density, seed) {
     const u = B.r();
     B.add(0.66 - 0.04 * u, 1.43 - 0.03 * u + B.rand(-0.01, 0.01), B.rand(-0.03, 0.06), 4, 4, 0, ROLE.hair, 0.012, 0.65 * (1 - 0.4 * u), 0.02 * u);
   }
-  // tail: streams out level behind, a long fan of strands, widening and lifting at the end
+  // tail: one heavy bundle of hair off the dock, thickest just past the dock and tapering to the
+  // end, where it parts into a few locks that each draw together into a fine line (and dim).
+  // No shader flutter: all its motion comes from the links (_tailSim), so the strands stay lines.
   const tailN = Math.round(2000 * density);
-  const nStrand = 15;
-  const tailBones = [21, 22, 23, 24];
-  const perStrand = Math.ceil(tailN / nStrand);
+  const cum = [0];
+  for (let i = 1; i < HORSE_TAIL.length; i++) cum.push(cum[i - 1] + Math.hypot(HORSE_TAIL[i][0] - HORSE_TAIL[i - 1][0], HORSE_TAIL[i][1] - HORSE_TAIL[i - 1][1]));
+  const tailLen = cum[cum.length - 1];
+  const bundle = (s) => lerp(0.045, 0.082, smoothstep(0, 0.32, s)) * (1 - 0.62 * smoothstep(0.32, 1, s));
+  const nLock = 5;
+  const locks = Array.from({ length: nLock }, (_, j) => ({
+    a: ((j - (nLock - 1) / 2) / ((nLock - 1) / 2)) * 0.78 + B.rand(-0.08, 0.08),
+    end: B.rand(0.84, 1),
+    fan: B.rand(-0.025, 0.025) + ((j - (nLock - 1) / 2) / (nLock - 1)) * 0.06,
+    z: B.rand(-0.035, 0.035),
+    ph: B.rand(0, TAU),
+  }));
+  const tailEmit = [];
   for (let k = 0; k < tailN; k++) {
-    const st = k % nStrand;
-    const across = (st / (nStrand - 1)) * 2 - 1 + B.rand(-0.03, 0.03);
-    const s = clamp((Math.floor(k / nStrand) + B.r() * 0.8) / perStrand, 0, 0.999);
-    const seg = Math.min(3, Math.floor(s * 4));
-    const t = s * 4 - seg;
+    const L = locks[k % nLock];
+    // along the tail: denser where the bundle is wide, but a steady line of points out to each tip
+    let s = 0;
+    do s = B.r() * L.end;
+    while (B.r() > 0.4 + 0.6 * (bundle(s) / 0.082));
+    const f = s / L.end; // along this lock
+    const l = s * tailLen;
+    let seg = 0;
+    while (seg < cum.length - 2 && cum[seg + 1] < l) seg++;
+    const t = (l - cum[seg]) / (cum[seg + 1] - cum[seg]);
     const [ax, ay] = HORSE_TAIL[seg];
     const [bx, by] = HORSE_TAIL[seg + 1];
-    const len = Math.hypot(bx - ax, by - ay);
+    const len = cum[seg + 1] - cum[seg];
     const nx = -(by - ay) / len;
     const ny = (bx - ax) / len;
-    const wdt = 0.05 + 0.1 * s;
-    const wave = 0.024 * Math.sin(s * 10 + st * 1.7) * s;
-    const x = ax + (bx - ax) * t + nx * (across * wdt + wave);
-    const y = ay + (by - ay) * t + ny * (across * wdt + wave);
-    let a = tailBones[seg];
-    let b = a;
+    // the lock's line across the bundle, a gentle wave in it, its own band drawing in to the tip
+    // (one even bundle near the root; out towards the tip each lock gathers round its own line)
+    const band = (bundle(s) / nLock) * 1.6 * (1 - 0.9 * smoothstep(0.45, 0.95, f));
+    const e1 = B.rand(-1, 1);
+    const e = lerp(e1, (e1 + B.rand(-1, 1)) / 2, smoothstep(0.4, 0.8, f));
+    const off = L.a * bundle(s) + L.fan * smoothstep(0.5, 1, s) + 0.008 * Math.sin(s * 8 + L.ph) * s + e * band;
+    const x = ax + (bx - ax) * t + nx * off;
+    const y = ay + (by - ay) * t + ny * off;
+    const z = L.z * smoothstep(0.1, 0.6, s) + B.rand(-1, 1) * lerp(0.035, 0.006, smoothstep(0, 0.6, s));
+    const bone = TAIL_BONE + seg;
+    let b = bone;
     let w = 0;
-    if (t > 0.5 && seg < 3) {
-      b = tailBones[seg + 1];
+    if (t > 0.5 && seg < cum.length - 2) {
+      b = bone + 1;
       w = t - 0.5;
-    } else if (t < 0.5 && seg > 0) {
-      b = tailBones[seg - 1];
+    } else if (t < 0.5) {
+      b = seg ? bone - 1 : 0;
       w = 0.5 - t;
-    } else if (seg === 0) {
-      b = 0;
-      w = 0.5 * (1 - t / 0.5);
     }
-    B.add(x, y, B.rand(-0.06, 0.06) * (0.3 + s), a, b, clamp(w, 0, 0.5), ROLE.hair, B.rand(0.011, 0.018), B.rand(0.6, 0.95) * (1 - 0.35 * s) * (0.15 + 0.85 * smoothstep(0.0, 0.35, s)), 0.055 * s, s > 0.55 && B.r() < 0.3);
+    const gain = B.rand(0.6, 0.95) * (0.25 + 0.75 * smoothstep(0, 0.12, s)) * (1 - 0.6 * smoothstep(0.45, 1, f));
+    if (f > 0.8 && B.r() < 0.25) tailEmit.push(B.pos.length / 3);
+    B.add(x, y, z, bone, b, clamp(w, 0, 0.5), ROLE.hair, B.rand(0.011, 0.017) * (1 - 0.3 * f), gain, 0);
   }
-  return { B, rig, legs, emitters: B.emit };
+  return { B, rig, legs, emitters: B.emit, tailEmit };
 }
 
 function buildGoat(density, seed) {
@@ -851,6 +904,7 @@ class Animal {
     this.rig = rig;
     this.legs = legs;
     this.emitters = emitters;
+    this.tailEmit = built.tailEmit || []; // horse: the tips of the tail's locks
     // emitters on the mane and tail (role 2): the meteor trail
     this.hairEmit = emitters.filter((i) => B.skin[i * 4 + 3] === ROLE.hair);
     if (!this.hairEmit.length) this.hairEmit = emitters;
@@ -1241,21 +1295,64 @@ export class Animals {
     return (ts - HORSE_IN) / this.plan.horseT;
   }
 
+  // The horse's body at show time ts, closed form (shared by the pose and the tail's chain):
+  // path fraction u, speed factor kf (1 = the pass's mean), air speed V and its rate of change acc
+  // (rig units / s, / s^2), heading tilt ang, stride phase phi, the stride's bounce share bf, rise
+  // ry, pitch, back flex, and the dock's angle on the hip.
+  _horseBody(ts, o) {
+    const p = this.plan;
+    const tau = this._horseU(ts);
+    const run = this._q.copy(p.horseB).sub(p.horseA);
+    const sc = p.hsc;
+    if (p.horseV != null) {
+      // the lab's ?hold: galloping on the spot, in a steady wind
+      o.u = clamp(tau, 0, 1);
+      o.kf = 1;
+      o.V = p.horseV;
+      o.acc = 0;
+    } else {
+      const pr = horseProfile(tau, this._h);
+      o.u = pr[0];
+      o.kf = pr[1];
+      const v0 = run.length() / p.horseT / sc;
+      o.V = v0 * o.kf;
+      o.acc = (v0 * (HORSE_PROF.speed(tau + 0.01) - HORSE_PROF.speed(tau - 0.01))) / (0.02 * p.horseT);
+    }
+    // heading along the path, nose up a little on the climb
+    const dx = run.dot(p.right);
+    const dy = run.dot(p.up) + p.horseArc * Math.PI * Math.cos(Math.PI * o.u);
+    o.ang = Math.atan2(dy, dx) * 0.55;
+    o.phi = frac((ts - HORSE_IN) / GALLOP_P + 0.3);
+    const cw = (k) => Math.cos(TAU * (o.phi - k));
+    // a slower canter bounds less (the stride keeps its rhythm)
+    const kv = clamp(o.V / HORSE_V, 0, 1);
+    o.bf = 0.55 + 0.45 * smoothstep(0.15, 0.85, kv);
+    // one rise and fall a stride: highest at the end of the suspension, lowest under the fore stance
+    o.ry = 0.03 + 0.065 * o.bf * cw(0.86);
+    // pitch: the hinds land with the forehand high, the body tips nose-down over the hind stance
+    // onto the forelegs, which vault it back up into the suspension. The back rounds while the
+    // legs are gathered and stretches while they are spread.
+    o.pitch = 0.1 * o.bf * cw(0.0);
+    o.flex = 0.075 * o.bf * cw(0.86);
+    // the dock: carried up and out in the gallop, relaxed to about level when slow; it lifts and
+    // drops a little after the body each stride
+    o.dock = 0.3 * (1 - smoothstep(0.3, 0.9, kv)) - 0.6 * o.pitch + 0.1 * o.bf * Math.sin(TAU * (o.phi - 0.95));
+    return o;
+  }
+
   // Pose + placement at show time ts. Returns false when off stage.
   _horse(ts) {
     const A = this.horse;
     const p = this.plan;
-    const u = this._horseU(ts);
-    if (u < 0 || u > 1) return false;
+    const tau = this._horseU(ts);
+    if (tau < 0 || tau > 1) return false;
+    const o = this._horseBody(ts, this._hb || (this._hb = {}));
     const sc = p.hsc;
+    const u = o.u;
     const pos = this._v.copy(p.horseA).lerp(p.horseB, u).addScaledVector(p.up, p.horseArc * Math.sin(Math.PI * u));
     this._follow(pos, pos);
-    // heading along the path, nose up a little on the climb
-    const run = this._q.copy(p.horseB).sub(p.horseA);
-    const dx = run.dot(p.right);
-    const dy = run.dot(p.up) + p.horseArc * Math.PI * Math.cos(Math.PI * u);
-    const ang = Math.atan2(dy, dx) * 0.55;
-    const speed = run.length() / p.horseT;
+    const ang = o.ang;
+    const speed = o.V * sc;
     const X = this._follow(p.right, this._r).normalize();
     const Xp = X.multiplyScalar(Math.cos(ang)).addScaledVector(p.up, Math.sin(ang));
     this._place(A, pos, Xp, sc);
@@ -1263,50 +1360,110 @@ export class Animals {
     // Gallop: LH, RH, LF, RF footfalls, then the suspension with all four legs gathered under the
     // body (Muybridge). On the air the "ground" is imaginary; the stride keeps the real rhythm and
     // the planted hooves sweep back at the flight speed.
-    const phi = frac((ts - HORSE_IN) / GALLOP_P + 0.3);
+    const phi = o.phi;
     const rig = A.rig;
-    const cw = (o) => Math.cos(TAU * (phi - o));
-    const v = p.horseV ?? speed / sc;
-    const sweep = clamp(v * GALLOP_DUTY * GALLOP_P, 0.2, 0.62);
+    const cw = (k) => Math.cos(TAU * (phi - k));
+    const sweep = Math.round(clamp(o.V * GALLOP_DUTY * GALLOP_P, 0.2, 0.62) * 100) / 100;
     if (A.sweep !== sweep) {
       A.sweep = sweep;
       A.keys = [gallopKeys(true, sweep), gallopKeys(false, sweep)];
     }
     rig.rx = 0;
-    // one rise and fall a stride: highest at the end of the suspension, lowest under the fore stance
-    rig.ry = 0.03 + 0.065 * cw(0.86);
-    // pitch: the hinds land with the forehand high, the body tips nose-down over the hind stance
-    // onto the forelegs, which vault it back up into the suspension. The back rounds while the
-    // legs are gathered and stretches while they are spread.
-    const pitch = 0.1 * cw(0.0);
-    const flex = 0.075 * cw(0.86);
-    rig.set(0, pitch + flex * 0.5);
-    rig.rel(1, -flex);
+    rig.ry = o.ry;
+    rig.set(0, o.pitch + o.flex * 0.5);
+    rig.rel(1, -o.flex);
     // the neck swings down as the forelegs take the weight and lifts in the suspension; the poll
     // follows a beat later and the head partly counters it, so the head nods once a stride
-    rig.rel(2, -0.46 + 0.14 * cw(0.92));
-    rig.rel(3, -0.1 + 0.06 * cw(0.04));
-    rig.rel(4, 0.32 - 0.07 * cw(0.98));
+    rig.rel(2, -0.46 + 0.14 * o.bf * cw(0.92));
+    rig.rel(3, -0.1 + 0.06 * o.bf * cw(0.04));
+    rig.rel(4, 0.32 - 0.07 * o.bf * cw(0.98));
     const G = this._g3 || (this._g3 = [0, 0, 0]);
     for (const L of A.legs) {
       gait(A.keys[L.fore ? 0 : 1], frac(phi - L.off), G);
       if (L.fore) rig.leg(L, 0.8 * (G[0] - L.nx), G[0], G[1], G[2]);
       else rig.hind(L, G[0], G[1], G[2]);
     }
-    // tail: streams out behind, lifting and dropping a little after the body, the wave running
-    // back along it (follow-through)
-    rig.rel(21, 0.05 - 0.6 * pitch + 0.1 * Math.sin(TAU * (phi - 0.95)));
-    rig.rel(22, 0.1 * Math.sin(TAU * (phi - 0.08)));
-    rig.rel(23, 0.12 * Math.sin(TAU * (phi - 0.22)));
-    rig.rel(24, 0.14 * Math.sin(TAU * (phi - 0.36)));
-    // mane and tail hair: the stride phase for their follow-through in the shader
+    // tail: the dock on the hip, the hair links from the spring chain
+    rig.rel(TAIL_BONE, o.dock);
+    const tb = this._tailSim(ts);
+    const ca = Math.cos(ang);
+    const ta = Math.tan(ang);
+    for (let i = 0; i < TAIL_SEGS; i++) {
+      // a world direction in the side plane (back and b below level) in rig coordinates (the rig's
+      // x axis is tilted up by ang, its y stays upright)
+      const wx = -Math.cos(tb[i]);
+      const wy = -Math.sin(tb[i]);
+      rig.setWorld(TAIL_BONE + 1 + i, Math.atan2(wy - wx * ta, wx / ca));
+    }
+    // mane hair: the stride phase for its follow-through in the shader; it streams less when slow
     A.dis.w = TAU + phi * TAU;
     A.state.x = 1;
-    A.state.y = 1;
+    A.state.y = 0.4 + 0.6 * smoothstep(0.2, 0.9, o.V / HORSE_V);
     A.state.z = 0;
     A.phi = phi;
     A.speedW = speed;
+    A.kv = o.V / HORSE_V;
     return true;
+  }
+
+  // The tail's hair: TAIL_SEGS links, each one's angle below level b (world side plane) a damped
+  // spring towards a target that bends from the link before it towards where the forces on the
+  // hair point: the wind of the flight (drag ~ V^2) back, gravity down, and while slowing its
+  // momentum forward. So it streams out behind at a gallop, falls in a curve off the dock when
+  // slow, and each stride's lift of the dock runs down it as a wave. Integrated at a fixed step
+  // from the start of the pass (a given show time always gives the same tail); interpolated
+  // between steps. Returns the links' angles (reused array).
+  _tailSim(ts) {
+    const H = 1 / 120;
+    const t = ts - HORSE_IN;
+    let S = this._tailS;
+    if (!S || S.T !== this.plan.horseT || S.plan !== this.plan || t < (S.k - 1) * H) {
+      S = this._tailS = { T: this.plan.horseT, plan: this.plan, k: 0, b: new Float64Array(TAIL_SEGS), w: new Float64Array(TAIL_SEGS), pb: new Float64Array(TAIL_SEGS), out: new Float64Array(TAIL_SEGS) };
+      this._tailStep(S, 0, 0, true);
+      S.pb.set(S.b);
+    }
+    while (S.k * H < t) {
+      S.pb.set(S.b);
+      S.k++;
+      this._tailStep(S, S.k * H, H, false);
+    }
+    const a = clamp((t - (S.k - 1) * H) / H, 0, 1);
+    for (let i = 0; i < TAIL_SEGS; i++) S.out[i] = lerp(S.pb[i], S.b[i], a);
+    return S.out;
+  }
+
+  _tailStep(S, t, h, init) {
+    const o = this._horseBody(t + HORSE_IN, this._tb || (this._tb = {}));
+    // the dock's direction in the world side plane, as an angle below level (backwards)
+    const d = HORSE_BONES[TAIL_BONE];
+    const la = Math.atan2(d[3][1] - d[2][1], d[3][0] - d[2][0]) + o.pitch + o.flex * 0.5 + o.dock;
+    const wx = Math.cos(la) * Math.cos(o.ang);
+    const wy = Math.cos(la) * Math.sin(o.ang) + Math.sin(la);
+    const bDock = Math.atan2(-wy, -wx);
+    // where the forces on the hair point: drag of the flight's wind, gravity, slowing momentum
+    const g = 14;
+    const fx = 3.0 * o.V * o.V + 0.15 * o.acc;
+    const bEq = Math.min(Math.atan2(g, fx), 1.62);
+    const kv = clamp(o.V / HORSE_V, 0, 1.4);
+    // a flutter that runs down the hair with the stride at speed; a slow, soft sway when it hangs
+    const flut = 0.12 * Math.min(kv, 1.2);
+    const sway = 0.07 * (1 - Math.min(kv, 1));
+    const om = TAU * 1.45;
+    const ze = 0.62;
+    let prev = bDock;
+    for (let i = 0; i < TAIL_SEGS; i++) {
+      const k = 0.3 + 0.12 * i;
+      const wave = flut * Math.sin(TAU * (o.phi - 0.14 * i)) * (i / TAIL_SEGS) + sway * Math.sin(TAU * 0.5 * t - 0.45 * i) * ((i + 1) / TAIL_SEGS);
+      const target = prev + k * (bEq + wave - prev);
+      if (init) {
+        S.b[i] = target;
+        S.w[i] = 0;
+      } else {
+        S.w[i] += h * (om * om * (target - S.b[i]) - 2 * ze * om * S.w[i]);
+        S.b[i] += h * S.w[i];
+      }
+      prev = S.b[i];
+    }
   }
 
   // ------------------------------------------------------------ goat
@@ -1551,24 +1708,33 @@ export class Animals {
     const v = this._v;
     const p = this._w;
     const tmp = this._q;
-    // horse: mane and tail shed stardust that hangs in the sky behind it like a meteor's trail
+    // horse: mane and tail shed stardust that hangs in the sky behind it like a meteor's trail.
+    // The tail's comes only off the tips of its locks, finer and fainter, and only at speed: the
+    // trail starts where the hair ends instead of clouding it, and a slow, hanging tail sheds none.
     if (this._horse(ts)) {
       const A = this.horse;
       const sc = this.plan.hsc;
       const back = this._follow(this.plan.right, tmp).normalize().multiplyScalar(-A.speedW);
-      const hair = A.hairEmit;
-      const nHair = Math.round(10 * this._dustRate);
-      for (let n = 0; n < nHair + 2; n++) {
-        const fromHair = n < nHair;
-        const list = fromHair ? hair : A.emitters;
+      const fast = smoothstep(0.3, 0.95, A.kv);
+      const count = (x) => Math.floor(x + r());
+      const nMane = count(4 * this._dustRate * (0.3 + 0.7 * fast));
+      const nTail = A.tailEmit.length ? count(5 * this._dustRate * fast) : 0;
+      const nBody = count(2 * (0.4 + 0.6 * fast));
+      for (let n = 0; n < nMane + nTail + nBody; n++) {
+        const kind = n < nMane ? 0 : n < nMane + nTail ? 1 : 2;
+        const list = kind === 0 ? A.hairEmit : kind === 1 ? A.tailEmit : A.emitters;
         const i = list[Math.floor(r() * list.length)];
         A.particleWorld(i, p);
+        const sp = kind === 1 ? 0.05 : 0.12;
         v.copy(back).multiplyScalar(0.03 + 0.05 * r());
-        v.x += (r() - 0.5) * 0.12 * sc;
-        v.y += (r() - 0.4) * 0.12 * sc;
-        v.z += (r() - 0.5) * 0.12 * sc;
-        const spark = r() < 0.14;
-        D.spawn(p, v, birth, fromHair ? 0.7 + 0.8 * r() : 0.5 + 0.5 * r(), spark ? 2 : 0, (spark ? 0.03 : 0.016 + 0.016 * r()) * sc, r(), spark ? 1.1 : 0.5 + 0.5 * r());
+        v.x += (r() - 0.5) * sp * sc;
+        v.y += (r() - 0.4) * sp * sc;
+        v.z += (r() - 0.5) * sp * sc;
+        const spark = r() < (kind === 1 ? 0.08 : 0.14);
+        const life = kind === 2 ? 0.5 + 0.5 * r() : 0.7 + 0.8 * r();
+        const size = spark ? 0.03 : kind === 1 ? 0.012 + 0.012 * r() : 0.016 + 0.016 * r();
+        const gain = spark ? (kind === 1 ? 0.8 : 1.1) : kind === 1 ? 0.35 + 0.35 * r() : 0.5 + 0.5 * r();
+        D.spawn(p, v, birth, life, spark ? 2 : 0, size * sc, r(), gain);
       }
       // hoofbeats strike sparks from the air
       if (this._prevPsi) {

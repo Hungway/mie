@@ -1,8 +1,53 @@
+/* Interface colours, set per theme by main.js (themes.js: ui, uiTone); these are the gilded values.
+   --ui main text and icons · --ui-soft secondary text · --ui-faint notes and hints ·
+   --ui-bright labels on buttons, the knob · --ui-line borders, separators · --ui-line-strong hover
+   and selected borders · --ui-dim quiet icons · --ui-fill selected or pressed fill · --ui-glow halos.
+   Registered as colours so a change of theme fades them (:root.ui-ease, set on the first pick). */
+@property --ui { syntax: '<color>'; inherits: true; initial-value: #f2d29b; }
+@property --ui-bright { syntax: '<color>'; inherits: true; initial-value: #f8e5c0; }
+@property --ui-soft { syntax: '<color>'; inherits: true; initial-value: #b19b76; }
+@property --ui-faint { syntax: '<color>'; inherits: true; initial-value: #9a8769; }
+@property --ui-line { syntax: '<color>'; inherits: true; initial-value: rgba(242, 210, 155, 0.24); }
+@property --ui-line-strong { syntax: '<color>'; inherits: true; initial-value: rgba(242, 210, 155, 0.56); }
+@property --ui-dim { syntax: '<color>'; inherits: true; initial-value: rgba(242, 210, 155, 0.34); }
+@property --ui-fill { syntax: '<color>'; inherits: true; initial-value: rgba(242, 210, 155, 0.15); }
+@property --ui-glow { syntax: '<color>'; inherits: true; initial-value: rgba(255, 190, 110, 0.38); }
+@property --ui-glow-soft { syntax: '<color>'; inherits: true; initial-value: rgba(255, 190, 110, 0.2); }
+@property --text { syntax: '<color>'; inherits: true; initial-value: #f4e6cf; }
+@property --title-hi { syntax: '<color>'; inherits: true; initial-value: #fff6df; }
+@property --title-mid { syntax: '<color>'; inherits: true; initial-value: #f4d595; }
+@property --title-lo { syntax: '<color>'; inherits: true; initial-value: #cf9650; }
+@property --title-glow { syntax: '<color>'; inherits: true; initial-value: rgba(255, 180, 110, 0.42); }
+@property --title-glow-soft { syntax: '<color>'; inherits: true; initial-value: rgba(255, 180, 110, 0.2); }
+:root.ui-ease {
+  --ui-ease: 0.3s ease;
+  transition: --ui var(--ui-ease), --ui-bright var(--ui-ease), --ui-soft var(--ui-ease), --ui-faint var(--ui-ease),
+    --ui-line var(--ui-ease), --ui-line-strong var(--ui-ease), --ui-dim var(--ui-ease), --ui-fill var(--ui-ease),
+    --ui-glow var(--ui-ease), --ui-glow-soft var(--ui-ease), --text var(--ui-ease), --title-hi var(--ui-ease),
+    --title-mid var(--ui-ease), --title-lo var(--ui-ease), --title-glow var(--ui-ease), --title-glow-soft var(--ui-ease);
+}
+@media (prefers-reduced-motion: reduce) {
+  :root.ui-ease { --ui-ease: 0s; }
+}
+
 :root {
   --ui: #f2d29b;
-  --ui-soft: rgba(242, 210, 155, 0.22);
+  --ui-bright: #f8e5c0;
+  --ui-soft: #b19b76;
+  --ui-faint: #9a8769;
+  --ui-line: rgba(242, 210, 155, 0.24);
+  --ui-line-strong: rgba(242, 210, 155, 0.56);
+  --ui-dim: rgba(242, 210, 155, 0.34);
+  --ui-fill: rgba(242, 210, 155, 0.15);
+  --ui-glow: rgba(255, 190, 110, 0.38);
+  --ui-glow-soft: rgba(255, 190, 110, 0.2);
   --ink: rgba(10, 12, 22, 0.58);
   --text: #f4e6cf;
+  --title-hi: #fff6df;
+  --title-mid: #f4d595;
+  --title-lo: #cf9650;
+  --title-glow: rgba(255, 180, 110, 0.42);
+  --title-glow-soft: rgba(255, 180, 110, 0.2);
   --seal: #a8352a;
   /* the screen's insets (notch or island, round corners, home bar), all read through these */
   --env-top: env(safe-area-inset-top, 0px);
@@ -36,6 +81,11 @@ html, body {
   --edge-r: max(16px, var(--safe-right));
   /* no double-tap zoom anywhere; pinches go to the scene */
   touch-action: manipulation;
+}
+
+/* A full-height root lets iOS expand the Home Screen web view behind the home indicator. */
+@media (display-mode: standalone), (display-mode: fullscreen) {
+  html, body { height: 100vh; }
 }
 
 /* Nothing on the page is text to pick up: no selection, no loupe, no 拷贝 / 查找 / 翻译 menu on a
@@ -79,7 +129,7 @@ input, textarea {
   line-height: 1.1;
   letter-spacing: 0.26em;
   white-space: nowrap;
-  background: linear-gradient(180deg, #fff6df 0%, #f4d595 46%, #cf9650 100%);
+  background: linear-gradient(180deg, var(--title-hi) 0%, var(--title-mid) 46%, var(--title-lo) 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -121,7 +171,7 @@ input, textarea {
   font-family: 'Noto Serif SC', 'Songti SC', serif;
   font-size: 15px;
   letter-spacing: 0.55em;
-  color: rgba(242, 214, 165, 0.6);
+  color: var(--ui-soft);
   opacity: 0;
   transform: translateY(8px);
   transition: opacity 1.6s ease 1.2s, transform 1.6s ease 1.2s;
@@ -134,7 +184,7 @@ input, textarea {
   inset: 0;
   z-index: -1;
   color: transparent;
-  text-shadow: 0 0 12px rgba(255, 196, 120, 0.42), 0 0 34px rgba(255, 150, 90, 0.2);
+  text-shadow: 0 0 12px var(--title-glow), 0 0 34px var(--title-glow-soft);
 }
 body.revealed .greeting { clip-path: inset(-60% -14% -60% -14%); opacity: 1; }
 /* coming in: pressed down like a stamp once the title has been written out (its clip runs 1.9 s) */
@@ -156,7 +206,7 @@ body.revealed .poem { opacity: 1; transform: none; }
   line-height: 2.05;
   letter-spacing: 0.06em;
   color: var(--text);
-  text-shadow: 0 0 12px rgba(255, 180, 110, 0.22);
+  text-shadow: 0 0 12px var(--ui-glow-soft);
   pointer-events: none;
   transition: opacity 0.35s ease;
 }
@@ -180,7 +230,7 @@ body.panel-open .letter { opacity: 0; }
 }
 @keyframes blink { 50% { opacity: 0; } }
 
-/* ---------- top-right buttons: solid enough to find at a glance, still gold on night ---------- */
+/* ---------- top-right buttons: solid enough to find at a glance, in the theme's colour on night ---------- */
 .top-right {
   position: fixed;
   transition: opacity 0.35s ease, visibility 0s;
@@ -195,9 +245,9 @@ body.panel-open .letter { opacity: 0; }
   height: 40px;
   padding: 0;
   font: 600 15px/1 'Noto Serif SC', 'Songti SC', serif;
-  color: #f8e5c0;
+  color: var(--ui-bright);
   background: rgba(14, 16, 26, 0.62);
-  border: 1px solid rgba(242, 210, 155, 0.5);
+  border: 1px solid var(--ui-line-strong);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   cursor: pointer;
@@ -221,24 +271,25 @@ body.panel-open .letter { opacity: 0; }
 .top-right .pill:active, .top-right .round:active,
 .top-right .pill[aria-expanded='true'], .top-right .round[aria-expanded='true'] {
   background: rgba(14, 16, 26, 0.75);
-  border-color: rgba(242, 210, 155, 0.75);
+  border-color: var(--ui-soft);
 }
-.top-right .pill[aria-expanded='true'], .top-right .round[aria-expanded='true'] { box-shadow: 0 0 14px rgba(242, 190, 120, 0.24); }
+.top-right .pill:active, .top-right .round:active,
+.top-right .pill[aria-expanded='true'], .top-right .round[aria-expanded='true'] { box-shadow: 0 0 14px var(--ui-glow-soft); }
 /* hover only where there is a real pointer: on phones it would stick after a tap and look open */
 @media (hover: hover) {
-  .top-right .pill:hover, .top-right .round:hover { background: rgba(14, 16, 26, 0.75); border-color: rgba(242, 210, 155, 0.75); }
+  .top-right .pill:hover, .top-right .round:hover { background: rgba(14, 16, 26, 0.75); border-color: var(--ui-soft); }
 }
-.pill:focus-visible, .round:focus-visible { outline: 2px solid rgba(242, 210, 155, 0.75); outline-offset: 2px; }
-.round.busy { color: #fff3d6; border-color: rgba(242, 210, 155, 0.85); box-shadow: 0 0 18px rgba(255, 190, 110, 0.35); }
+.pill:focus-visible, .round:focus-visible { outline: 2px solid var(--ui-soft); outline-offset: 2px; }
+.round.busy { color: var(--ui-bright); border-color: var(--ui); box-shadow: 0 0 18px var(--ui-glow); }
 
 /* until the music runs, the music button breathes to say there is sound behind it */
 body.music-pending #btn-music { animation: music-call 2.8s ease-in-out infinite; }
 @keyframes music-call {
-  0%, 100% { border-color: rgba(242, 210, 155, 0.5); box-shadow: 0 0 0 rgba(255, 190, 110, 0); }
-  50% { border-color: rgba(255, 226, 180, 0.95); box-shadow: 0 0 18px rgba(255, 190, 110, 0.42), inset 0 0 8px rgba(255, 200, 130, 0.16); }
+  0%, 100% { border-color: var(--ui-line-strong); box-shadow: 0 0 0 transparent, inset 0 0 0 transparent; }
+  50% { border-color: var(--ui-bright); box-shadow: 0 0 18px var(--ui-glow), inset 0 0 8px var(--ui-glow-soft); }
 }
 @media (prefers-reduced-motion: reduce) {
-  body.music-pending #btn-music { animation: none; border-color: rgba(255, 226, 180, 0.85); box-shadow: 0 0 14px rgba(255, 190, 110, 0.35); }
+  body.music-pending #btn-music { animation: none; border-color: var(--ui); box-shadow: 0 0 14px var(--ui-glow); }
 }
 
 /* ---------- settings panel ---------- */
@@ -257,7 +308,7 @@ body.music-pending #btn-music { animation: music-call 2.8s ease-in-out infinite;
   padding: 14px;
   border-radius: 14px;
   background: rgba(10, 12, 22, 0.74);
-  border: 1px solid var(--ui-soft);
+  border: 1px solid var(--ui-line);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
   transition: opacity 0.2s ease, transform 0.2s ease, visibility 0s;
@@ -270,11 +321,11 @@ body.music-pending #btn-music { animation: music-call 2.8s ease-in-out infinite;
   transition: opacity 0.2s ease, transform 0.2s ease, visibility 0s 0.2s;
 }
 .panel-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.panel-label { font-size: 13px; color: rgba(242, 214, 165, 0.7); }
+.panel-label { font-size: 13px; color: var(--ui-soft); }
 /* 配色 and 画质 line their controls up on one edge */
 .panel-row > .panel-label { flex: none; width: 34px; }
 .themes { display: flex; gap: 10px; padding: 0 2px; }
-.theme-name { margin-left: 2px; font-size: 12px; letter-spacing: 0.08em; color: rgba(242, 214, 165, 0.5); }
+.theme-name { margin-left: 2px; font-size: 12px; letter-spacing: 0.08em; color: var(--ui-faint); }
 /* The gradient comes in as --sw. It used to be set with the inline background shorthand,
    which put background-clip back to border-box: the gradient tile was sized to the padding
    box and repeated under the transparent border, and iOS Safari drew that as a lighter square
@@ -293,8 +344,8 @@ body.music-pending #btn-music { animation: music-call 2.8s ease-in-out infinite;
   background-size: 100% 100%;
   cursor: pointer;
 }
-.swatch.active { box-shadow: 0 0 0 2px rgba(10, 12, 22, 0.9), 0 0 0 3.5px rgba(255, 240, 215, 0.85); }
-.swatch:focus-visible { outline: 2px solid rgba(242, 210, 155, 0.75); outline-offset: 4px; }
+.swatch.active { box-shadow: 0 0 0 2px rgba(10, 12, 22, 0.9), 0 0 0 3.5px var(--ui-bright); }
+.swatch:focus-visible { outline: 2px solid var(--ui-soft); outline-offset: 4px; }
 
 .chip {
   height: 32px;
@@ -304,14 +355,16 @@ body.music-pending #btn-music { animation: music-call 2.8s ease-in-out infinite;
   font-size: 13px;
   color: var(--ui);
   background: var(--ink);
-  border: 1px solid var(--ui-soft);
+  border: 1px solid var(--ui-line);
   cursor: pointer;
   transition: background 0.2s ease, border-color 0.2s ease;
 }
 @media (hover: hover) {
-  .chip:hover { background: rgba(30, 28, 36, 0.7); border-color: rgba(242, 210, 155, 0.42); }
+  .chip:hover { background: rgba(28, 29, 40, 0.7); border-color: var(--ui-line-strong); }
 }
-.chip.active { background: rgba(242, 210, 155, 0.16); border-color: rgba(242, 210, 155, 0.5); }
+.chip:active { border-color: var(--ui-line-strong); }
+.chip.active { background: var(--ui-fill); border-color: var(--ui-line-strong); }
+.chip:focus-visible, .toggle:focus-visible { outline: 2px solid var(--ui-soft); outline-offset: 2px; }
 
 /* 画质: 自动 流畅 标准 精细, and a live readout under them */
 .quality-row { align-items: flex-start; }
@@ -337,15 +390,15 @@ body.music-pending #btn-music { animation: music-call 2.8s ease-in-out infinite;
   font-size: 11.5px;
   line-height: 16px;
   letter-spacing: 0.04em;
-  color: rgba(242, 214, 165, 0.5);
+  color: var(--ui-faint);
   font-variant-numeric: tabular-nums;
 }
 .readout.note { color: var(--ui); }
 
-.credit { margin: 0; font-size: 11px; color: rgba(242, 214, 165, 0.42); }
+.credit { margin: 0; font-size: 11px; color: var(--ui-soft); }
 
 /* ---------- text fields in the panel ---------- */
-.panel-sep { height: 1px; background: var(--ui-soft); margin: 1px 0; }
+.panel-sep { height: 1px; background: var(--ui-line); margin: 1px 0; }
 .field { display: grid; gap: 8px; }
 .field-head { display: flex; align-items: center; justify-content: space-between; }
 /* 副标题 and 小标题 share one row */
@@ -355,7 +408,7 @@ body.music-pending #btn-music { animation: music-call 2.8s ease-in-out infinite;
   font: 14px/1.6 'LXGW WenKai', 'PingFang SC', serif;
   color: var(--text);
   background: rgba(255, 255, 255, 0.04);
-  border: 1px solid var(--ui-soft);
+  border: 1px solid var(--ui-line);
   border-radius: 10px;
   padding: 7px 10px;
   outline: none;
@@ -363,7 +416,9 @@ body.music-pending #btn-music { animation: music-call 2.8s ease-in-out infinite;
   user-select: text;
   -webkit-user-select: text;
 }
-.field input:focus, .field textarea:focus { border-color: rgba(242, 210, 155, 0.55); background: rgba(255, 255, 255, 0.06); }
+.field input:focus, .field textarea:focus { border-color: var(--ui-line-strong); background: rgba(255, 255, 255, 0.06); }
+.field input::placeholder, .field textarea::placeholder { color: var(--ui-faint); opacity: 1; }
+.field input, .field textarea { caret-color: var(--ui); }
 .toggle {
   height: 24px;
   padding: 0 10px;
@@ -371,12 +426,12 @@ body.music-pending #btn-music { animation: music-call 2.8s ease-in-out infinite;
   font-family: inherit;
   font-size: 12px;
   line-height: 1;
-  color: rgba(242, 214, 165, 0.6);
+  color: var(--ui-soft);
   background: transparent;
-  border: 1px solid var(--ui-soft);
+  border: 1px solid var(--ui-line);
   cursor: pointer;
 }
-.toggle[aria-pressed='true'] { color: var(--ui); background: rgba(242, 210, 155, 0.14); border-color: rgba(242, 210, 155, 0.5); }
+.toggle[aria-pressed='true'] { color: var(--ui); background: var(--ui-fill); border-color: var(--ui-line-strong); }
 
 /* ---------- hint and brand ---------- */
 .hint {
@@ -386,7 +441,7 @@ body.music-pending #btn-music { animation: music-call 2.8s ease-in-out infinite;
   transform: translateX(-50%);
   font-size: 12.5px;
   letter-spacing: 0.08em;
-  color: rgba(242, 214, 165, 0.55);
+  color: var(--ui-faint);
   opacity: 0;
   transition: opacity 1.2s ease;
   pointer-events: none;
@@ -404,7 +459,7 @@ body.music-pending .hint { opacity: 0; }
   transform: translateX(-50%);
   font-size: 12.5px;
   letter-spacing: 0.08em;
-  color: rgba(242, 214, 165, 0.55);
+  color: var(--ui-faint);
   white-space: nowrap;
   pointer-events: none;
   opacity: 0;
@@ -426,7 +481,8 @@ body.music-pending .sound-hint { opacity: 1; animation: sound-breathe 3.2s ease-
   font-family: 'Noto Serif SC', serif;
   font-size: 11px;
   letter-spacing: 0.3em;
-  color: rgba(242, 214, 165, 0.38);
+  color: var(--ui-faint);
+  opacity: 0.8;
   pointer-events: none;
   transition: opacity 0.8s ease;
 }
@@ -485,11 +541,11 @@ body.counting .countdown { opacity: 1; transition-duration: 0.45s; }
   font-size: clamp(110px, 15 * var(--vw), 200px);
   line-height: 1;
   color: transparent;
-  background: linear-gradient(180deg, #fff3d6 0%, #f4cf8e 48%, #d99a4e 100%);
+  background: linear-gradient(180deg, var(--title-hi) 0%, var(--title-mid) 48%, var(--title-lo) 100%);
   -webkit-background-clip: text;
   background-clip: text;
   /* 三 二 一 are all thin horizontals in a Song face; a soft stroke gives them some body */
-  -webkit-text-stroke: 0.028em rgba(244, 207, 142, 0.92);
+  -webkit-text-stroke: 0.028em var(--title-mid);
   animation: cd-tick 1s cubic-bezier(0.2, 0.7, 0.2, 1) forwards;
 }
 .countdown span::before {
@@ -498,7 +554,7 @@ body.counting .countdown { opacity: 1; transition-duration: 0.45s; }
   inset: 0;
   z-index: -1;
   color: transparent;
-  text-shadow: 0 0 28px rgba(255, 196, 120, 0.55), 0 0 80px rgba(255, 160, 80, 0.3);
+  text-shadow: 0 0 28px var(--title-glow), 0 0 80px var(--title-glow-soft);
 }
 @keyframes cd-tick {
   0% { opacity: 0; transform: scale(1.3); filter: blur(8px); }
@@ -543,7 +599,7 @@ body.no-letter .letter { visibility: hidden; }
   padding: 0;
   display: grid;
   place-items: center;
-  color: rgba(214, 206, 190, 0.32);
+  color: var(--ui-dim);
   background: none;
   border: 0;
   -webkit-appearance: none;
@@ -553,11 +609,11 @@ body.no-letter .letter { visibility: hidden; }
   visibility: hidden;
   transition: opacity 0.35s ease, color 0.2s ease, visibility 0s 0.35s;
 }
-.unfold:active { color: rgba(242, 214, 165, 0.6); }
+.unfold:active { color: var(--ui-soft); }
 @media (hover: hover) {
-  .unfold:hover { color: rgba(242, 214, 165, 0.6); }
+  .unfold:hover { color: var(--ui-soft); }
 }
-.unfold:focus-visible { outline: 1px solid rgba(242, 210, 155, 0.5); outline-offset: -4px; border-radius: 8px; }
+.unfold:focus-visible { outline: 1px solid var(--ui-line-strong); outline-offset: -4px; border-radius: 8px; }
 body.immersive .unfold { opacity: 1; visibility: visible; transition: opacity 0.5s ease 0.15s, color 0.2s ease, visibility 0s; }
 body.immersive .top-right { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 0.3s ease, visibility 0s 0.3s; }
 

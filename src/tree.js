@@ -1,6 +1,6 @@
 // Procedural 灯树: a broad tree whose full crown is a cloud of small lights, hung with silk lanterns.
 // Everything is deterministic for a given seed, so the tree looks the same on every device.
-import { Vector3 } from 'three';
+import { Vector3 } from '../vendor/three.module.min.js';
 import { RNG, clamp, lerp, smoothstep } from './util.js';
 
 export const CROWN = { cy: 6.4, rx: 5.3, ry: 3.4 };

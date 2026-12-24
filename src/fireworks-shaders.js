@@ -474,6 +474,7 @@ attribute vec4 aB;
 attribute vec4 aD;
 attribute vec4 aE;
 attribute vec3 aG;        // how near the stroke outline the spark sits in 三, 二, 一 (0 inside .. 1 edge)
+attribute vec4 aL;        // lit in 三, 二, 一, the burst (0 / 1): each numeral shows as many as its ink needs
 
 varying vec3 vColA;
 varying vec3 vColB;
@@ -556,6 +557,10 @@ void main() {
   // brush strokes: a bright rim and a softer inside, so the shape of each stroke reads
   float edge = mix(mix(aG.x, aG.y, fDigit1), aG.z, fDigit2);
   dens *= ba < 0.0 ? 0.55 + 0.75 * edge : 1.0;
+  // sparks a numeral has no room for fade out as they flow into it (and in again for the next)
+  float lit = ba < 0.0 ? mix(mix(aL.x, aL.y, fDigit1), aL.z, fDigit2) : mix(aL.z, aL.w, smoothstep(0.0, 0.12, ba));
+  if (lit <= 0.001) HIDE
+  dens *= lit;
   vec3 pA = u_centre + (u_right * qa.x + u_up * qa.y + u_back * qa.z) * u_scale;
   vec3 pB = u_centre + (u_right * qb.x + u_up * qb.y + u_back * qb.z) * u_scale;
 

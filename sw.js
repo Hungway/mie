@@ -9,9 +9,11 @@
 // ('dev'), the worker caches nothing and the browser handles every request itself.
 
 // <stamp>
-const VERSION = 'ddde238a13';
+const VERSION = 'd2477341d8';
 const SHELL = [
   './',
+  './favicon-32.png',
+  './favicon.ico',
   './favicon.svg',
   './fonts/fonts-more.css',
   './fonts/fonts.css',
@@ -22,11 +24,13 @@ const SHELL = [
   './fonts/wenkai-core.woff2',
   './fonts/wenkai-first.woff2',
   './fonts/zhimangxing-glyphs.woff2',
+  './manifest.webmanifest',
   './music.css',
   './src/animals-shaders.js',
   './src/animals.js',
   './src/audio.js',
   './src/controls.js',
+  './src/diag.js',
   './src/experience.js',
   './src/fireworks-shaders.js',
   './src/fireworks.js',
@@ -122,6 +126,10 @@ const EXTRA = [
   './fonts/wenkai-common-17.woff2',
   './fonts/wenkai-common-18.woff2',
   './fonts/wenkai-common-19.woff2',
+  './icons/apple-touch-icon.png',
+  './icons/icon-192.png',
+  './icons/icon-512-maskable.png',
+  './icons/icon-512.png',
 ];
 // </stamp>
 

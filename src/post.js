@@ -1,15 +1,46 @@
 // HDR target + mip-chain bloom + tone-mapped composite.
 // Cheap mode (the 流畅 tier) starts the bloom chain at quarter resolution and skips the costly
 // half-resolution level; the glow is a little softer.
-import * as THREE from 'three';
+// The targets are half-float (HDR). A GPU / browser that cannot render to half-float (no
+// EXT_color_buffer_float or EXT_color_buffer_half_float, or the framebuffer comes out incomplete)
+// gets 8-bit targets instead, with a lower bloom threshold so the lights still glow; Post.hdr
+// says which (the ?diag page shows it).
+import * as THREE from '../vendor/three.module.min.js';
 import { QUAD_VS, DOWN_FS, UP_FS, COMPOSITE_FS } from './shaders.js';
 
 const LEVELS = 5;
 const WEIGHTS = [1.0, 0.9, 0.68, 0.42, 0.2];
 
-function makeTarget(w, h, depth = false) {
+// Can this context draw into an RGBA16F texture? Asked once, of the GL itself.
+function halfFloatRenderable(renderer) {
+  const gl = renderer.getContext();
+  const ext = renderer.extensions;
+  if (!ext.has('EXT_color_buffer_float') && !ext.has('EXT_color_buffer_half_float')) return false;
+  let tex = null;
+  let fb = null;
+  try {
+    tex = gl.createTexture();
+    fb = gl.createFramebuffer();
+    if (!tex || !fb) return false;
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, 4, 4, 0, gl.RGBA, gl.HALF_FLOAT, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    return gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+  } catch {
+    return false;
+  } finally {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    if (fb) gl.deleteFramebuffer(fb);
+    if (tex) gl.deleteTexture(tex);
+    renderer.resetState(); // three's cached GL state no longer matches the bindings above
+  }
+}
+
+function makeTarget(w, h, depth = false, hdr = true) {
   return new THREE.WebGLRenderTarget(w, h, {
-    type: THREE.HalfFloatType,
+    type: hdr ? THREE.HalfFloatType : THREE.UnsignedByteType,
     format: THREE.RGBAFormat,
     depthBuffer: depth,
     stencilBuffer: false,
@@ -22,6 +53,8 @@ function makeTarget(w, h, depth = false) {
 export class Post {
   constructor(renderer) {
     this.renderer = renderer;
+    this.hdr = !new URLSearchParams(location.search).has('ldr') && halfFloatRenderable(renderer);
+    if (!this.hdr) console.warn('[glt] half-float render targets unavailable: 8-bit post targets');
     this.camera = new THREE.Camera();
     this.scene = new THREE.Scene();
     const geo = new THREE.BufferGeometry();
@@ -38,7 +71,7 @@ export class Post {
         tSrc: { value: null },
         uTexel: { value: new THREE.Vector2() },
         uPrefilter: { value: 0 },
-        uThreshold: { value: 1.0 },
+        uThreshold: { value: this.hdr ? 1.0 : 0.62 },
         uKnee: { value: 0.3 },
       },
       blending: THREE.NoBlending,
@@ -85,7 +118,7 @@ export class Post {
   setSize(w, h) {
     this.main?.dispose();
     this.mips.forEach((m) => m.dispose());
-    this.main = makeTarget(w, h, true);
+    this.main = makeTarget(w, h, true, this.hdr);
     this.mips = [];
     let mw = w;
     let mh = h;
@@ -94,7 +127,7 @@ export class Post {
       const f = this.cheap && i === 0 ? 4 : 2;
       mw = Math.max(1, Math.floor(mw / f));
       mh = Math.max(1, Math.floor(mh / f));
-      this.mips.push(makeTarget(mw, mh));
+      this.mips.push(makeTarget(mw, mh, false, this.hdr));
     }
     this.compMat.uniforms.uAspect.value = w / h;
   }

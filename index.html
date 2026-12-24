@@ -1,17 +1,154 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" style="background:#04060c">
 <head>
   <meta charset="UTF-8" />
-  <meta name="robots" content="noindex, nofollow">
+  <meta name="robots" content="noindex, nofollow" />
+  <!-- Start-up watch, first of all and a classic script, so it runs even where the modules cannot
+       load. It keeps page errors (and with ?diag, console errors and warnings too) in
+       window.__gltDiag, and the milestones main.js marks. If the scene does not come up (an error
+       before the first frame, or no frame after 8 visible seconds) a quiet line says so, with a
+       link to ?diag; ?diag itself loads src/diag.js, the readout of this browser and its GPU. -->
+  <script>
+    (function () {
+      var diag = /[?&]diag(=|&|$)/.test(location.search);
+      var D = (window.__gltDiag = { diag: diag, events: [], marks: {}, onevent: null });
+      var clock = function () { return Math.round(window.performance && performance.now ? performance.now() : 0); };
+      var failed = false;
+      // Chromium 85 and older lack Element.replaceChildren (main.js types the letter with it);
+      // the rest of the page already runs there, so give it the one method.
+      if (!Element.prototype.replaceChildren) {
+        Element.prototype.replaceChildren = function () {
+          while (this.firstChild) this.removeChild(this.firstChild);
+          for (var i = 0; i < arguments.length; i++) this.appendChild(arguments[i]);
+        };
+      }
+      var ready = function (fn) {
+        if (document.body) return fn();
+        document.addEventListener('readystatechange', function onReady() {
+          if (!document.body) return;
+          document.removeEventListener('readystatechange', onReady);
+          fn();
+        });
+      };
+      var push = (D.push = function (kind, text) {
+        if (D.events.length < 300) D.events.push({ t: clock(), kind: kind, text: String(text).slice(0, 4000) });
+        if (D.onevent) try { D.onevent(); } catch (e) {}
+      });
+      D.mark = function (name) {
+        if (D.marks[name] != null) return;
+        D.marks[name] = clock();
+        push('mark', name);
+        if (name === 'firstframe') {
+          clearTimeout(frameTimer);
+          document.removeEventListener('visibilitychange', watchFrame);
+          hideFail();
+        }
+      };
+      var fatal = function (why) {
+        if (D.marks.firstframe != null || failed) return;
+        // a moment's grace: a stray error before a frame that does come is not a failure
+        setTimeout(function () { if (D.marks.firstframe == null) showFail(why); }, 1500);
+      };
+      window.addEventListener('error', function (e) {
+        var t = e.target;
+        if (t && t !== window && t.tagName) {
+          push('load', 'failed to load <' + t.tagName.toLowerCase() + '> ' + (t.src || t.href || ''));
+          if (t.tagName === 'SCRIPT') fatal('load');
+          return;
+        }
+        var where = e.filename ? ' @ ' + String(e.filename).replace(location.origin, '') + ':' + e.lineno + ':' + e.colno : '';
+        push('error', (e.message || 'error') + where + (e.error && e.error.stack ? '\n' + e.error.stack : ''));
+        fatal('error');
+      }, true);
+      window.addEventListener('unhandledrejection', function (e) {
+        var r = e.reason;
+        push('rejection', r && (r.stack || r.message) ? r.stack || r.message : String(r));
+        fatal('rejection');
+      });
+      if (diag && window.console) {
+        ['error', 'warn'].forEach(function (k) {
+          var orig = console[k];
+          console[k] = function () {
+            try {
+              push(k, Array.prototype.map.call(arguments, function (a) {
+                return a && a.stack ? a.stack : typeof a === 'object' ? (function () { try { return JSON.stringify(a); } catch (x) { return String(a); } })() : String(a);
+              }).join(' '));
+            } catch (x) {}
+            return orig.apply(console, arguments);
+          };
+        });
+        var s = document.createElement('script');
+        s.src = './src/diag.js';
+        document.head.appendChild(s);
+      }
+      function showFail(why) {
+        if (failed || D.marks.firstframe != null) return;
+        failed = true;
+        push('fail', why);
+        if (diag) return;
+        ready(function () {
+          if (D.marks.firstframe != null) return;
+          var el = document.createElement('div');
+          el.id = 'glt-fail';
+          el.style.cssText = 'position:fixed;left:50%;top:46%;transform:translate(-50%,-50%);z-index:50;width:86%;max-width:26em;text-align:center;' +
+            'font:400 15px/1.9 "Noto Serif SC","Songti SC","STSong",serif;letter-spacing:.08em;color:rgba(242,210,155,.86)';
+          var message = document.createElement('div');
+          message.setAttribute('role', 'status');
+          message.textContent = '这个浏览器暂时打不开星河灯树，请换用 Chrome 或 Safari';
+          var link = document.createElement('a');
+          link.href = (location.search ? location.search + '&diag' : '?diag') + location.hash;
+          link.textContent = '诊断';
+          link.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;color:rgba(242,210,155,.65);font-size:13px;letter-spacing:.15em';
+          el.appendChild(message);
+          el.appendChild(link);
+          document.body.appendChild(el);
+        });
+      }
+      function hideFail() {
+        var el = document.getElementById('glt-fail');
+        if (el) el.parentNode.removeChild(el);
+        failed = false;
+      }
+      // Start before module downloads finish; a stalled download also needs the fallback.
+      var frameTimer = null;
+      var shownAt = 0;
+      var remaining = 8000;
+      function watchFrame() {
+        if (frameTimer !== null) {
+          clearTimeout(frameTimer);
+          frameTimer = null;
+          remaining -= clock() - shownAt;
+        }
+        if (document.hidden) return;
+        shownAt = clock();
+        frameTimer = setTimeout(function () {
+          frameTimer = null;
+          document.removeEventListener('visibilitychange', watchFrame);
+          showFail('no frame');
+        }, Math.max(0, remaining));
+      }
+      document.addEventListener('visibilitychange', watchFrame);
+      watchFrame();
+    })();
+  </script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#05070e" />
   <!-- written by tools/stamp-version.mjs at deploy; sw.js compares it with its own build -->
-  <meta name="glt-build" content="ddde238a13" />
+  <meta name="glt-build" content="d2477341d8" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <!-- the name under the home-screen icon (the title is too long and gets cut) -->
+  <meta name="apple-mobile-web-app-title" content="星河灯树" />
+  <meta name="application-name" content="星河灯树" />
   <title>火树银花 · 星河灯树</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <!-- the SVG where it is understood; the .ico and the PNG for browsers that do not read SVG icons
+       (sizes="32x32" on them keeps Chrome from preferring them over the SVG) -->
+  <link rel="icon" href="./favicon.ico" sizes="32x32" />
+  <link rel="icon" href="./favicon-32.png" type="image/png" sizes="32x32" />
   <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
   <!-- only the few glyphs the intro shows; the other subsets come after the scripts (main.js) -->
   <link rel="preload" href="./fonts/wenkai-first.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="preload" href="./fonts/notoserif600-first.woff2" as="font" type="font/woff2" crossorigin />
@@ -23,9 +160,6 @@
        at a time (main -> experience -> three.module -> three.core); keep it in step with the static
        imports of src/main.js (tools/stamp-version.mjs checks). Fireworks, the horse and goat and the
        music panel are dynamic imports and load after the first frame. -->
-  <script type="importmap">
-    { "imports": { "three": "./vendor/three.module.min.js" } }
-  </script>
   <link rel="modulepreload" href="./vendor/three.core.min.js" />
   <link rel="modulepreload" href="./vendor/three.module.min.js" />
   <link rel="modulepreload" href="./src/main.js" />

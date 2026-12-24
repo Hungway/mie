@@ -9,7 +9,7 @@
   padding: 14px;
   border-radius: 14px;
   background: rgba(10, 12, 22, 0.72);
-  border: 1px solid var(--ui-soft);
+  border: 1px solid var(--ui-line);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
   color: var(--ui);
@@ -34,14 +34,14 @@
   gap: 10px;
   min-height: 22px;
 }
-.mp-label { font-size: 13px; color: rgba(242, 214, 165, 0.7); }
+.mp-label { font-size: 13px; color: var(--ui-soft); }
 .mp-now {
   font-family: 'Noto Serif SC', 'Songti SC', 'STSong', serif;
   font-weight: 600;
   font-size: 15px;
   letter-spacing: 0.14em;
   color: var(--ui);
-  text-shadow: 0 0 10px rgba(255, 190, 110, 0.25);
+  text-shadow: 0 0 10px var(--ui-glow-soft);
 }
 .mp-eq {
   margin-left: auto;
@@ -88,42 +88,84 @@
 .mp-tag {
   font-size: 11px;
   letter-spacing: 0.04em;
-  color: rgba(242, 214, 165, 0.8);
+  color: var(--ui-soft);
 }
 .mp-tag:empty { display: none; }
 .mp-track.missing { opacity: 0.42; cursor: default; }
-.mp-track.missing:hover { background: var(--ink); border-color: var(--ui-soft); }
+.mp-track.missing:hover { background: var(--ink); border-color: var(--ui-line); }
 .mp-track.loading::after {
   content: '';
   flex: none;
   width: 9px;
   height: 9px;
   border-radius: 50%;
-  border: 1.5px solid rgba(242, 210, 155, 0.28);
+  border: 1.5px solid var(--ui-line);
   border-top-color: var(--ui);
   animation: mp-spin 0.75s linear infinite;
 }
 @keyframes mp-spin { to { transform: rotate(360deg); } }
 
-.mp-sep { height: 1px; background: var(--ui-soft); margin: 2px 0; }
+.mp-sep { height: 1px; background: var(--ui-line); margin: 2px 0; }
 
 /* volume sliders */
-.mp-sliders { display: grid; gap: 4px; }
+.mp-sliders { display: grid; gap: 9px; } /* ~10px between the two volume buttons */
 .mp-row {
   display: grid;
-  grid-template-columns: auto 1fr 2.6em;
+  grid-template-columns: auto 1fr auto;
   align-items: center;
   gap: 12px;
 }
-.mp-name { font-size: 13px; color: rgba(242, 214, 165, 0.7); }
+.mp-name { font-size: 13px; color: var(--ui-soft); }
+
+/* right of each slider: the level and a speaker in one rounded button; a click mutes that side.
+   Both rows' buttons are the same width (the number has a fixed box, tabular figures). The tap
+   area (::before) is 40px tall for fingers and reaches into the gaps, not the layout. */
+.mp-mute {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px 5px 10px;
+  border: 1px solid var(--ui-line, rgba(242, 210, 155, 0.22));
+  border-radius: var(--mute-r, 8px);
+  background: transparent;
+  color: var(--ui, #f2d29b);
+  font: inherit;
+  line-height: 14px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: border-color 0.2s ease, background 0.12s ease, opacity 0.2s ease;
+}
+.mp-mute::before {
+  content: '';
+  position: absolute;
+  left: -6px;
+  right: -6px;
+  top: 50%;
+  height: var(--mute-hit, 32px);
+  transform: translateY(-50%);
+}
 .mp-val {
+  width: 2.75em;
   font-size: 12.5px;
   text-align: right;
-  color: var(--ui);
   font-variant-numeric: tabular-nums;
 }
+.mp-mute svg { flex: none; display: block; overflow: visible; }
+.mp-mute .mp-slash,
+.mp-mute .mp-slash-gap { display: none; }
+.mp-mute .mp-slash-gap { stroke: rgba(10, 12, 22, 0.9); stroke-width: 4.6; }
+@media (hover: hover) {
+  .mp-mute:hover { border-color: var(--ui-line-strong, rgba(242, 210, 155, 0.42)); }
+}
+.mp-mute:active { background: var(--ui-fill, rgba(242, 210, 155, 0.16)); transition-duration: 0s; }
+.mp-mute:focus-visible { outline: 1px solid var(--ui-line-strong, rgba(242, 210, 155, 0.42)); outline-offset: 2px; }
+.mp-row.muted .mp-mute { opacity: 0.45; }
+.mp-row.muted .mp-mute .mp-waves { opacity: 0.3; }
+.mp-row.muted .mp-mute .mp-slash,
+.mp-row.muted .mp-mute .mp-slash-gap { display: inline; }
 
-/* A thin 3px line, gold up to the knob. The knob is 16px; its box (--tb) is larger so it is easy to
+/* A thin 3px line, in the theme's colour up to the knob. The knob is 16px; its box (--tb) is larger so it is easy to
    grab, and the line is shortened by the same amount so the knob still meets its ends. */
 .mp-range {
   --p: 0.9; /* value 0..1, set by music-ui.js */
@@ -139,7 +181,7 @@
   border: 0;
   border-radius: 6px;
   background:
-    linear-gradient(90deg, var(--ui) 0 calc(8px + var(--p) * (100% - 16px)), rgba(242, 210, 155, 0.25) 0)
+    linear-gradient(90deg, var(--ui) 0 calc(8px + var(--p) * (100% - 16px)), var(--ui-line-strong) 0)
     center / calc(100% - var(--tb) + 16px) 3px no-repeat;
   outline: none;
   cursor: pointer;
@@ -155,8 +197,8 @@
   border: 0;
   border-radius: 50%;
   background:
-    radial-gradient(circle, #f6dcaa 0 7.3px, rgba(246, 220, 170, 0) 8.3px),
-    radial-gradient(circle, rgba(255, 196, 120, 0.42) 0 6px, rgba(255, 196, 120, 0) 12px);
+    radial-gradient(circle, var(--ui-bright) 0 7.3px, transparent 8.3px),
+    radial-gradient(circle, var(--ui-glow) 0 6px, transparent 12px);
 }
 .mp-range::-moz-range-thumb {
   width: var(--tb);
@@ -164,23 +206,23 @@
   border: 0;
   border-radius: 50%;
   background:
-    radial-gradient(circle, #f6dcaa 0 7.3px, rgba(246, 220, 170, 0) 8.3px),
-    radial-gradient(circle, rgba(255, 196, 120, 0.42) 0 6px, rgba(255, 196, 120, 0) 12px);
+    radial-gradient(circle, var(--ui-bright) 0 7.3px, transparent 8.3px),
+    radial-gradient(circle, var(--ui-glow) 0 6px, transparent 12px);
 }
 .mp-range:active::-webkit-slider-thumb {
   background:
-    radial-gradient(circle, #fff0d2 0 7.3px, rgba(255, 240, 210, 0) 8.3px),
-    radial-gradient(circle, rgba(255, 196, 120, 0.6) 0 7px, rgba(255, 196, 120, 0) 13px);
+    radial-gradient(circle, var(--ui-bright) 0 7.3px, transparent 8.3px),
+    radial-gradient(circle, var(--ui-glow) 0 8px, transparent 14px);
 }
 .mp-range:active::-moz-range-thumb {
   background:
-    radial-gradient(circle, #fff0d2 0 7.3px, rgba(255, 240, 210, 0) 8.3px),
-    radial-gradient(circle, rgba(255, 196, 120, 0.6) 0 7px, rgba(255, 196, 120, 0) 13px);
+    radial-gradient(circle, var(--ui-bright) 0 7.3px, transparent 8.3px),
+    radial-gradient(circle, var(--ui-glow) 0 8px, transparent 14px);
 }
-.mp-range:focus-visible { outline: 1px solid rgba(242, 210, 155, 0.45); outline-offset: 2px; }
+.mp-range:focus-visible { outline: 1px solid var(--ui-line-strong); outline-offset: 2px; }
 
 /* the music button: lit while the popover is open, slashed while the music is at 0 */
-.round[aria-expanded='true'] { border-color: rgba(242, 210, 155, 0.6); box-shadow: 0 0 14px rgba(242, 190, 120, 0.25); }
+.round[aria-expanded='true'] { border-color: var(--ui-soft); box-shadow: 0 0 14px var(--ui-glow-soft); }
 .round.muted { position: relative; }
 .round.muted svg { opacity: 0.6; }
 .round.muted::after {
@@ -204,6 +246,8 @@
 /* fingers: a bigger box to grab the knob by, and a taller row to land on */
 @media (pointer: coarse) {
   .mp-range { --tb: 36px; --hit: 40px; }
+  .mp-mute { --mute-hit: 40px; }
+  .mp-sliders { gap: 4px; } /* the rows are 40px tall here already */
 }
 @media (prefers-reduced-motion: reduce) {
   .music-pop.playing .mp-eq i,
