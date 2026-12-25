@@ -402,7 +402,7 @@ body.music-pending #btn-music { animation: music-call 2.8s ease-in-out infinite;
 .panel-sep { height: 1px; background: var(--ui-line); margin: 1px 0; }
 .field { display: grid; gap: 8px; }
 .field-head { display: flex; align-items: center; justify-content: space-between; }
-/* 副标题 and 小标题 share one row */
+/* 星名 and 人影 share one row, 副标题 and 小标题 another, their columns lined up */
 .field-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
 .field input, .field textarea {
   width: 100%;
@@ -518,7 +518,7 @@ body.music-pending .sound-hint { opacity: 1; animation: sound-breathe 3.2s ease-
   body:not(.fake-landscape).panel-open .poem { opacity: 0; transition-duration: 0.35s; transition-delay: 0s; }
   /* there is no 小标题 on phones, so no toggle for it either */
   body:not(.fake-landscape) .brand, body:not(.fake-landscape) .only-wide { display: none; }
-  body:not(.fake-landscape) .field-pair { grid-template-columns: 1fr; }
+  body:not(.fake-landscape) .text-pair { grid-template-columns: 1fr; }
 }
 
 /* ---------- fireworks countdown ---------- */

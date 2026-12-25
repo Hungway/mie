@@ -434,7 +434,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#05070e" />
   <!-- written by tools/stamp-version.mjs at deploy; sw.js compares it with its own build -->
-  <meta name="glt-build" content="b8bbe3be2e" />
+  <meta name="glt-build" content="ee9d03a921" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -530,9 +530,15 @@
       <button id="btn-full" class="chip" type="button">全屏</button>
       <button id="btn-turn" class="chip only-phone" type="button" aria-pressed="false">横屏</button>
     </div>
-    <div class="field-head">
-      <span class="panel-label">星名</span>
-      <button id="tg-stars" class="toggle" type="button" aria-pressed="false">隐藏</button>
+    <div class="field-pair">
+      <div class="field-head">
+        <span class="panel-label">星名</span>
+        <button id="tg-stars" class="toggle" type="button" aria-pressed="false">隐藏</button>
+      </div>
+      <div class="field-head" title="树下看灯的两个人">
+        <span class="panel-label">人影</span>
+        <button id="tg-figures" class="toggle" type="button" aria-pressed="false">隐藏</button>
+      </div>
     </div>
     <div class="panel-sep" aria-hidden="true"></div>
     <div class="field">
@@ -542,7 +548,7 @@
       </div>
       <input id="in-title" type="text" maxlength="14" autocomplete="off" spellcheck="false" placeholder="新春快乐" />
     </div>
-    <div class="field-pair">
+    <div class="field-pair text-pair">
       <div class="field-head" title="竖排诗句：星桥铁锁开 / 火树银花合">
         <span class="panel-label">副标题</span>
         <button id="tg-poem" class="toggle" type="button" aria-pressed="true">显示</button>
@@ -550,10 +556,6 @@
       <div class="field-head only-wide" title="右下角：火树银花 · 星河灯树">
         <span class="panel-label">小标题</span>
         <button id="tg-brand" class="toggle" type="button" aria-pressed="true">显示</button>
-      </div>
-      <div class="field-head" title="树下看灯的两个人">
-        <span class="panel-label">人影</span>
-        <button id="tg-figures" class="toggle" type="button" aria-pressed="false">隐藏</button>
       </div>
     </div>
     <div class="field">

@@ -9,22 +9,19 @@
 //
 // They never turn with the tree: every frame they are put on the ground between the trunk and the
 // camera (PLACE), facing it, so they keep their place on screen while the tree turns in front of
-// them. Pinching in, they grow with the scene and fade only near the closest zoom (ZOOM_FADE);
-// looking down from high up they fade too, and looking up at the sky they simply leave the
-// picture, being on the ground. While the fireworks show plays the two look up at the sky to the
-// right and back afterwards: he tips his head back, his chest lifting a little; she turns her
-// shoulders to it, her head turned right and tipped back (figures-art.js). Their rim light comes
-// up with the tree's lights in the intro, dims with the tree for the countdown and follows the
-// theme's gold.
+// them. They stay at every zoom and camera height (owner's choice): pinching in, they grow with the
+// scene and slide down out of the picture. While the fireworks show plays he tips his head back a
+// little to the sky at the right, his chest lifting with it, and lowers it afterwards; she stands
+// still, looking ahead (figures-art.js). Their rim light comes up with the tree's lights in the
+// intro, dims with the tree for the countdown and follows the theme's gold.
 //
 // One quad and one small ground shadow; a 1024-wide atlas uploaded once. His head and neck turn in
-// the shader, and a shape that changes (his chest; her upper body as she turns) goes from one to
-// the other there too, through two distance fields (figures-art.js), so the texture is never
-// redrawn.
+// the shader, and his chest goes from one shape to the other there too, through two distance
+// fields (figures-art.js), so the texture is never redrawn.
 // Depth: the silhouette writes depth where it is solid, so the tree and the sky behind it are
 // hidden, while the floor dust in front of their feet still draws over them.
 import * as THREE from '../vendor/three.module.min.js';
-import { buildAtlas, LAYER_ORDER, mixAt, poseAt, SDF_R, swellAt } from './figures-art.js';
+import { buildAtlas, LAYER_ORDER, poseAt, SDF_R } from './figures-art.js';
 import { clamp, smoothstep, easeInOutCubic } from './util.js';
 
 const N = LAYER_ORDER.length;
@@ -41,13 +38,7 @@ const PLACE = {
 };
 const WIDE = 1.6; // wider landscape screens than this move them out as far (side * aspect / WIDE)
 const HIS_CM = 173;
-// fades (orbit.zoom: 1 is the standard framing, smaller is closer; elevation in radians). Pinching
-// in, they grow with the scene and slide down out of the picture; they fade only near the closest
-// zoom (landscape), or where an upright phone's letter would come over them (portrait).
-const ZOOM_FADE = { landscape: [0.58, 0.66], portrait: [0.75, 0.85] };
-const HIGH_FADE = [0.42, 0.6];
 const SHOW_TURN = 1.5; // seconds to look up at the sky or back
-const HER_TURN = [0.2, 0.8]; // of that, while she turns (0.9 s)
 const DARK = [0.0036, 0.0039, 0.0068]; // linear: a little lighter than the night sky's top
 const RIM_GAIN = 0.34; // of the theme's gold (themes.js palette[0], HDR)
 const RIM_PX = 1.7; // rim width in screen pixels (at least RIM_MIN_CM)
@@ -62,10 +53,10 @@ void main() {
 `;
 
 // Coverage of the silhouette at a point (cm): every layer is looked up through its own pose
-// (rotation about its pivot, then a shift), and the layers are joined. A layer that becomes other
-// shapes (xf2.z from 0 to 1: how far from rest to show) mixes its distance fields by u_w (mixAt),
-// grows the result by xf2.w cm (swellAt) and edges it one screen pixel wide (fw: cm per pixel). The rim is the coverage minus the coverage a
-// little above and to the sides (the light comes from the tree behind them and the lanterns above).
+// (rotation about its pivot, then a shift), and the layers are joined. A layer that becomes another
+// shape (xf2.z from 0 to 1: how far from rest to show; -1: it does not) mixes its two distance
+// fields and edges the result one screen pixel wide (fw: cm per pixel). The rim is the coverage
+// minus the coverage a little above and to the sides (the light comes from the tree behind them and the lanterns above).
 // Gradients are given explicitly, so the early discard of the empty part of the quad cannot upset
 // the mip choice.
 const FS = /* glsl */ `
@@ -75,7 +66,6 @@ uniform vec4 u_box[NL];
 uniform vec4 u_cell[NL];
 uniform vec4 u_xf[NL];
 uniform vec4 u_xf2[NL];
-uniform vec3 u_w[NL];
 uniform vec3 u_dark;
 uniform vec3 u_rim;
 uniform float u_rimK;
@@ -100,7 +90,7 @@ float cover(vec2 p, vec2 gx, vec2 gy, float fw) {
     vec2 k = c.zw / box.zw;
     vec4 t = textureGrad(u_atlas, c.xy + clamp(uv, 0.0, 1.0) * c.zw, gx * k, gy * k);
     float cv = t.r;
-    if (xf2.z >= 0.0) cv = clamp(0.5 + ((dot(t.rgb, u_w[i]) - 0.5) * ${(2 * SDF_R).toFixed(1)} + xf2.w) / fw, 0.0, 1.0);
+    if (xf2.z >= 0.0) cv = clamp(0.5 + (mix(t.g, t.b, xf2.z) - 0.5) * ${(2 * SDF_R).toFixed(1)} / fw, 0.0, 1.0);
     keep *= 1.0 - cv * (inb.x * inb.y);
   }
   return 1.0 - keep;
@@ -158,7 +148,6 @@ export class Figures {
     this.onK = 0;
     this.showK = 0; // 0 at rest .. 1 looking at the fireworks (linear; eased when used)
     this.place = { landscape: { ...PLACE.landscape }, portrait: { ...PLACE.portrait } };
-    this.fadeAt = { landscape: ZOOM_FADE.landscape.slice(), portrait: ZOOM_FADE.portrait.slice() };
     this._frame = -1;
     this._last = null;
     this.u = {
@@ -167,7 +156,6 @@ export class Figures {
       u_cell: { value: Array.from({ length: N }, () => new THREE.Vector4()) },
       u_xf: { value: Array.from({ length: N }, () => new THREE.Vector4()) },
       u_xf2: { value: Array.from({ length: N }, () => new THREE.Vector4()) },
-      u_w: { value: Array.from({ length: N }, () => new THREE.Vector3()) },
       u_dark: { value: new THREE.Vector3(...DARK) },
       u_rim: { value: new THREE.Vector3() },
       u_rimK: { value: 0 },
@@ -232,8 +220,8 @@ export class Figures {
     if (now) this.onK = this.on ? 1 : 0;
   }
 
-  // how far they have looked up by now: the show's camera stage starts with the countdown, as
-  // their turn does (_tick); after it (the last of the show) they have long finished turning
+  // how far he has looked up by now: the show's camera stage starts with the countdown, as
+  // his look does (_tick); after it (the last of the show) he has long finished
   _showNow() {
     const exp = this.exp;
     if (exp._stage) return clamp(exp._stage.t / SHOW_TURN, 0, 1);
@@ -287,8 +275,7 @@ export class Figures {
     const k = easeInOutCubic(this.showK);
 
     const o = exp.orbit;
-    const zf = this.fadeAt[exp.portrait ? 'portrait' : 'landscape'];
-    const fade = this.onK * smoothstep(zf[0], zf[1], o.zoom) * (1 - smoothstep(HIGH_FADE[0], HIGH_FADE[1], o.elevation));
+    const fade = this.onK;
     const draw = fade > 0.002;
     this.mesh.geometry.setDrawRange(0, draw ? Infinity : 0);
     this.shadow.geometry.setDrawRange(0, draw ? Infinity : 0);
@@ -304,7 +291,9 @@ export class Figures {
     const z = ca * place.r - sa * side;
     const s = place.height / HIS_CM;
     this.mesh.position.set(x, 0, z);
-    this.mesh.rotation.set(0, az, 0);
+    // seen from higher up than the standard view they lean back by as much, so they keep their
+    // height on screen instead of being squashed flat
+    this.mesh.rotation.set(-Math.max(0, o.elevation - exp._homeEl), az, 0, 'YXZ');
     this.mesh.scale.setScalar(s);
     this.mesh.updateMatrixWorld(true);
     this.shadow.position.set(x, 0.004, z);
@@ -312,15 +301,12 @@ export class Figures {
     this.shadow.scale.setScalar(s);
     this.shadow.updateMatrixWorld(true);
 
-    // poses: his head and neck turn up to the sky and back, his chest with them; she turns
+    // poses: his head and neck turn up to the sky and back, his chest with them; she stands still
     const u = this.u;
-    const turn = smoothstep(HER_TURN[0], HER_TURN[1], this.showK);
     this.layers.forEach((L, i) => {
-      const P = poseAt(L, L.morph === 'turn' ? turn : k);
-      const m = L.morph === 'turn' ? turn : L.morph ? k : -1;
+      const P = poseAt(L, k);
       u.u_xf.value[i].set(L.pivot[0], L.pivot[1], Math.cos(P.a), Math.sin(P.a));
-      u.u_xf2.value[i].set(P.dx, P.dy, m, m > 0 ? swellAt(L, m) : 0);
-      if (m >= 0) u.u_w.value[i].set(...mixAt(L, m));
+      u.u_xf2.value[i].set(P.dx, P.dy, L.morph ? k : -1, 0);
     });
 
     // light: the rim comes up with the tree's lights, dims with it for the countdown, softens
