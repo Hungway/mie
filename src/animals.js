@@ -21,6 +21,7 @@
 //     never while frozen, after a jump or while the page is hidden. Returns an unsubscribe.
 import * as THREE from '../vendor/three.module.min.js';
 import { NB, ANIMAL_VS, ANIMAL_FS, DUST_VS, DUST_FS } from './animals-shaders.js';
+import { ACT, GOAT_AT, patAt } from './figures-time.js';
 import { mulberry32, clamp, lerp, smoothstep } from './util.js';
 
 // ---------------------------------------------------------------- show timing (seconds from playShow)
@@ -37,12 +38,11 @@ const GOAT_STOP_T = 1.35; // seconds of slowing down
 const LEAP_AT = 0.85; // after the text burst
 const LEAP_T = 0.95;
 const DISSOLVE_T = 1.5;
-// The goat comes in from the right and stops right of the trunk, so it never walks across the two
-// standing left of it (人影, figures.js). With them shown it is smaller (GOAT_SMALL): on the ground
-// it stands (to the horn tips) about 0.58 of his height. Set for each show as it starts (_plan; the
-// corner buttons, 人影 among the settings, are away until the show is over), so it never changes
-// size in view. On the text it stands about a glyph tall either way (_landing).
-const GOAT_SMALL = 0.31;
+// The goat comes in from the right and stops right of the trunk. With the two under the tree shown
+// (人影, figures.js) it is small (GOAT_AT.cm: to the horn tips about half his height), comes sooner
+// and goes up to her (ACT, figures-time.js). Set for each show as it starts (_plan; the corner
+// buttons, 人影 among the settings, are away until the show is over), so it never changes in view.
+// On the text it stands about a glyph tall either way (_landing).
 const STEP = 1 / 90; // stardust emission step
 const TARGET = new THREE.Vector3(0, 4.8, 0); // orbit target (the tree)
 const TREE_TOP = new THREE.Vector3(0, 10, 0);
@@ -297,10 +297,8 @@ const HORSE_BOX = [-1.6, 0.97];
 // the horse would look hurried there. 3 s (owner, round 7) is about 0.33 screen widths a second.
 const HORSE_SCREEN_T = [1.82, 3.0];
 // The pass is compressed if a screen's geometry would need longer: it must leave the frame this
-// many seconds before the goat comes on (GOAT_IN). The show's other times do not move.
+// many seconds before the goat comes on (plan.gIn). The show's other times do not move.
 const HORSE_GAP = 0.3;
-// Seconds of show time the horse has to get across: HORSE_IN .. GOAT_IN - HORSE_GAP.
-const HORSE_SLOT = GOAT_IN - HORSE_GAP - HORSE_IN;
 // The pass time T (seconds; tau 0..1) for a plan, so that the pegasus is on screen (any part of
 // its body inside the frame) for HORSE_SCREEN_T. Its path is sampled through the profile and
 // projected: the nose (0.97 hsc ahead of the path point) enters at the left edge, the tail (1.6
@@ -347,7 +345,7 @@ function horsePassTime(p, cam) {
   }
   const frac = Math.max(0.1, tauOut - tauIn);
   const want = lerp(HORSE_SCREEN_T[0], HORSE_SCREEN_T[1], smoothstep(HORSE_DIP_ASPECT[0], HORSE_DIP_ASPECT[1], cam.aspect));
-  return Math.min(want / frac, HORSE_SLOT);
+  return Math.min(want / frac, p.gIn - HORSE_GAP - HORSE_IN);
 }
 
 const GOAT_FORE = [[0.3, 0.74], [0.27, 0.52], [0.29, 0.28], [0.3, 0.0]];
@@ -1012,6 +1010,7 @@ class Animal {
         u_state: { value: this.state },
         u_col: { value: colors },
         u_dis: { value: this.dis },
+        u_bold: { value: 0 },
       },
       vertexShader: ANIMAL_VS,
       fragmentShader: ANIMAL_FS,
@@ -1297,7 +1296,7 @@ export class Animals {
     // the horse stands about twice as tall as the goat does on the glyphs (a horse is much the
     // bigger animal), and still fits on the screen whole as it passes
     const hsc = portrait ? Math.min(visW * 0.255, visH * 0.12) : Math.min(visW * 0.125, visH * 0.172);
-    const gsc = (portrait ? Math.min(visW * 0.3, visH * 0.2) : Math.min(visW * 0.19, visH * 0.25)) * 0.68 * (exp.figures?.on ? GOAT_SMALL : 1);
+    const gsc = (portrait ? Math.min(visW * 0.3, visH * 0.2) : Math.min(visW * 0.19, visH * 0.25)) * 0.68;
     // predicted text (fireworks.js _textCentre / text()), replaced by the real one at the burst
     const top = TREE_TOP.clone().project(cam).y;
     const tv = top < 0.62 ? Math.min(top + 0.18, 0.76) : 0.55;
@@ -1318,7 +1317,14 @@ export class Animals {
       burst: SHOW_TEXT_AT + SHOW_TEXT_FLIGHT,
     };
     const half = visW / 2;
+    // With 人影 shown the goat comes on sooner and trots up to her: she pats it before it leaps
+    // (figures-time.js). Set for each show as it starts, like its size.
+    const fig = exp.figures?.on ? exp.figures : null;
+    this.petting = !!fig;
     this.plan = {
+      gIn: fig ? ACT.goatIn : GOAT_IN,
+      gDecel: fig ? ACT.goatDecel : GOAT_DECEL,
+      gStop: fig ? ACT.goatStop : GOAT_STOP_T,
       camPos,
       fwd,
       right,
@@ -1347,8 +1353,13 @@ export class Animals {
     p.horseT = horsePassTime(p, cam);
     p.horseV = null; // rig units / s for the gait; null: from the path
     // goat speed: cruise, then ease to a stop (v = v0 (1 - u)^2 while slowing)
-    const T1 = GOAT_DECEL - GOAT_IN;
-    p.goatV0 = (p.goatX1 - p.goatX0) / (T1 + GOAT_STOP_T / 3);
+    if (fig) {
+      p.gsc = GOAT_AT.cm * fig.mesh.scale.x;
+      p.goatX0 = half + 0.95 * p.gsc;
+      p.goatX1 = p.goatX0 - this._goatPath().len;
+    }
+    const T1 = p.gDecel - p.gIn;
+    p.goatV0 = (p.goatX1 - p.goatX0) / (T1 + p.gStop / 3);
   }
 
   _textInfo() {
@@ -1566,7 +1577,8 @@ export class Animals {
     const T = this._textInfo();
     const tb = T.burst;
     const n = Math.max(1, Math.round(T.width / (T.height * 1.07)));
-    const ci = n >= 2 ? n - 2 : 0; // the glyph one in from the right, its side
+    // the glyph one in from the right, its side; from beside her, the first (it leaps the way it faces)
+    const ci = this.petting ? 0 : n >= 2 ? n - 2 : 0;
     const ux = -T.width / 2 + (T.width * (ci + 0.5)) / n;
     const fall = tb + TEXT_FLY + TEXT_HOLD + 0.11 + 0.22 * ((ux / (T.width / 2) + 1) / 2);
     return { T, tb, ux, leap: tb + LEAP_AT, land: tb + LEAP_AT + LEAP_T, fall };
@@ -1584,7 +1596,8 @@ export class Animals {
     const k = base.distanceTo(camPos) / Math.max(1, P0.distanceTo(camPos));
     // about a glyph tall (to the top of the head), standing on the top of its glyph
     const want = Math.max(this.plan.gsc * clamp(Math.pow(k, 0.3), 1, 1.5), (T.height * 0.9) / 1.42);
-    let sc1 = want;
+    // on a phone held upright, over the first glyph: its horns stay clear of the page's title
+    let sc1 = want * (this.petting && cam.aspect < 0.8 ? 0.84 : 1);
     let f = 0.3;
     const E = new THREE.Vector3();
     const head = new THREE.Vector3();
@@ -1602,23 +1615,67 @@ export class Animals {
   // Ground walk: x along the line, trot phase, speed 0..1.
   _goatWalk(ts) {
     const p = this.plan;
-    const tc = ts - GOAT_IN;
-    const T1 = GOAT_DECEL - GOAT_IN;
+    const tc = ts - p.gIn;
+    const T1 = p.gDecel - p.gIn;
     const f0 = 1 / 0.4;
     if (tc < T1) return { x: p.goatX0 + p.goatV0 * tc, phi: f0 * tc, a: 1, rate: f0 };
-    const u = Math.min(1, (tc - T1) / GOAT_STOP_T);
+    const u = Math.min(1, (tc - T1) / p.gStop);
     const k = 1 - Math.pow(1 - u, 3);
     return {
-      x: p.goatX0 + p.goatV0 * (T1 + (GOAT_STOP_T * k) / 3),
-      phi: f0 * T1 + f0 * GOAT_STOP_T * (0.5 * u + (0.5 * k) / 3),
+      x: p.goatX0 + p.goatV0 * (T1 + (p.gStop * k) / 3),
+      phi: f0 * T1 + f0 * p.gStop * (0.5 * u + (0.5 * k) / 3),
       a: Math.pow(1 - u, 2),
       rate: f0 * (0.5 + 0.5 * Math.pow(1 - u, 2)), // strides per second (d phi / dt)
     };
   }
 
+  // Its way to her: from beyond the right edge to her side, curving inwards, so that it arrives
+  // facing left and away from the camera (GOAT_AT). Points evenly spaced along it.
+  _goatPath() {
+    const p = this.plan;
+    const m = this.exp.figures.mesh;
+    const az = this.exp.orbit?.azimuth ?? p.az0;
+    if (this._path && this._path.plan === p && this._path.az === az) return this._path;
+    const s = m.scale.x;
+    const S = p.feet.clone().addScaledVector(p.right, p.goatX0);
+    this._follow(S, S);
+    // the same places as the figures' own (they face the camera)
+    const local = (x, z) => new THREE.Vector3(m.position.x + (Math.cos(az) * x + Math.sin(az) * z) * s, 0, m.position.z + (-Math.sin(az) * x + Math.cos(az) * z) * s);
+    const E = local(GOAT_AT.x, GOAT_AT.z);
+    S.y = p.feet.y;
+    const d = S.distanceTo(E) * 0.42;
+    const C = local(GOAT_AT.x + (Math.cos(GOAT_AT.turn) * d) / s, GOAT_AT.z + (Math.sin(GOAT_AT.turn) * d) / s);
+    C.y = 0;
+    const N = 48;
+    const pts = [];
+    const at = [0];
+    for (let i = 0; i <= N; i++) {
+      const u = i / N;
+      pts.push(S.clone().multiplyScalar((1 - u) * (1 - u)).addScaledVector(C, 2 * u * (1 - u)).addScaledVector(E, u * u));
+      if (i) at.push(at[i - 1] + pts[i].distanceTo(pts[i - 1]));
+    }
+    return (this._path = { plan: p, az, pts, at, len: at[N] });
+  }
+
   _goatGround(ts, pos, X) {
     const p = this.plan;
     const w = this._goatWalk(ts);
+    if (this.petting) {
+      const { pts, at } = this._goatPath();
+      const d = clamp(p.goatX0 - w.x, 0, at[at.length - 1]);
+      let i = 0;
+      while (i < at.length - 2 && at[i + 1] < d) i++;
+      const u = (d - at[i]) / (at[i + 1] - at[i]);
+      pos.lerpVectors(pts[i], pts[i + 1], u);
+      // the way it is heading, eased from one stretch to the next
+      const a = pts[Math.max(0, i - 1)];
+      const b = pts[Math.min(pts.length - 1, i + 2)];
+      const e = this._head || (this._head = new THREE.Vector3());
+      X.subVectors(pts[i + 1], a).normalize();
+      e.subVectors(b, pts[i]).normalize();
+      X.lerp(e, u).setY(0).normalize();
+      return w;
+    }
     pos.copy(p.feet).addScaledVector(p.right, w.x);
     this._follow(pos, pos);
     this._follow(p.right, X).normalize().negate(); // facing left, the way it walks
@@ -1627,7 +1684,7 @@ export class Animals {
 
   _goat(ts) {
     const A = this.goat;
-    if (ts < GOAT_IN) return false;
+    if (ts < this.plan.gIn) return false;
     const G = this._goatTimes();
     if (ts > G.fall + DISSOLVE_T + 0.2) return false;
     const p = this.plan;
@@ -1706,10 +1763,24 @@ export class Animals {
     // a little life while waiting: a slow head tilt and an ear-flick-like toss
     const waiting = smoothstep(GOAT_DECEL + 1.2, GOAT_DECEL + 2.0, ts) * (1 - smoothstep(tb, tb + 0.1, ts));
     head += waiting * (0.03 * Math.sin(ts * 1.4) + 0.05 * Math.exp(-Math.pow((ts - 12.05) / 0.09, 2)));
+    const pet = this.petting && ts < tb + 0.8;
+    const press = pet ? smoothstep(ACT.pat - 0.15, ACT.pat, ts) * (1 - smoothstep(ACT.up, ACT.up + 0.3, ts)) * (1 - patAt(ts)) : 0;
+    if (pet) {
+      // up to her, its head held back a little from her face; under her hand it leans into the
+      // pat, nodding; then the glyphs light up and it looks to them
+      const { gDecel: g } = p;
+      const lk = [[tb, 0], [tb + 0.2, 1], [tb + 0.42, 0.85], [tb + 0.8, 0]];
+      neck = track([[g, -0.05], [g + 1.5, 0.3], [ACT.pat, 0.42], [ACT.up, 0.42], [tb + 0.2, 0.36], [tb + 0.42, 0.32], [tb + 0.8, 0.12]], ts) - 0.07 * press;
+      head = track([[g, 0], [g + 1.6, -0.12], [ACT.pat, -0.26], [ACT.up, -0.26], [tb + 0.18, 0.66], [tb + 0.45, 0.6], [tb + 0.8, 0.52]], ts) - 0.06 * press + 0.02 * Math.sin(ts * 1.4) * (1 - track(lk, ts));
+      ry -= 0.035 * press; // its back gives under her hand
+    }
     neck += sw * 0.035 * Math.cos(2 * TAU * (phi - 0.42));
     let chest = 0.006 * breath;
     let tail = track([[GOAT_IN, 0.45], [GOAT_DECEL + 1.4, 0.45], [GOAT_DECEL + 2.2, 0.12], [tb + 0.4, 0.15], [tb + 0.8, 0.5]], ts);
-    for (const at of [10.3, 12.7, 13.6]) tail += 0.5 * Math.exp(-Math.pow((ts - at) / 0.07, 2));
+    if (pet) {
+      tail = track([[p.gDecel, 0.45], [p.gDecel + 1.6, 0.2], [ACT.pat, 0.25], [tb + 0.4, 0.2], [tb + 0.8, 0.5]], ts);
+      tail += 0.3 * smoothstep(ACT.pat - 0.4, ACT.pat, ts) * (1 - smoothstep(ACT.up, ACT.up + 0.4, ts)) * Math.sin(ts * 11);
+    } else for (const at of [10.3, 12.7, 13.6]) tail += 0.5 * Math.exp(-Math.pow((ts - at) / 0.07, 2));
     tail += sw * 0.12 * Math.sin(2 * TAU * (phi - 0.1));
 
     // crouch: haunches sink first, the forehand follows; nose stays on the text
@@ -1735,7 +1806,7 @@ export class Animals {
         }
       }
       // weight shift: the near hind rests on its toe for a while
-      if (!L.fore && L.near) {
+      if (!L.fore && L.near && !this.petting) {
         const rest = smoothstep(10.9, 11.2, ts) * (1 - smoothstep(11.9, 12.2, ts));
         hx += 0.035 * rest;
         hy += 0.04 * rest;
@@ -1785,8 +1856,9 @@ export class Animals {
     rig.rel(16, tail);
     rig.rel(17, tail * 0.4);
 
-    A.state.x = smoothstep(GOAT_IN, GOAT_IN + 0.2, ts);
+    A.state.x = smoothstep(p.gIn, p.gIn + 0.2, ts);
     A.state.y = 0.3 + 0.7 * sw;
+    A.material.uniforms.u_bold.value = this.petting && !onText ? 1 - smoothstep(0.1, 0.7, leapU) : 0;
     A.state.z = Math.max(0, (ts - G.fall) / DISSOLVE_T);
     A.leapU = leapU;
     A.onText = onText;

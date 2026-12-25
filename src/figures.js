@@ -15,6 +15,10 @@
 // still, looking ahead (figures-art.js). In the intro they are drawn from the feet up as
 // the tree grows. Their rim light dims with the tree for the countdown and follows the theme's gold.
 //
+// When the small goat of the show comes up to them (animals.js: petting), they are drawn from the
+// frames of figures-act.js instead: she crouches and pats it, he turns to her, and they take each
+// other's hand again as it leaps away.
+//
 // One quad and one small ground shadow; a 1024-wide atlas uploaded once. His head and neck turn in
 // the shader, and his chest goes from one shape to the other there too, through two distance
 // fields (figures-art.js), so the texture is never redrawn.
@@ -22,7 +26,9 @@
 // hidden, while the floor dust in front of their feet still draws over them.
 import * as THREE from '../vendor/three.module.min.js';
 import { buildAtlas, LAYER_ORDER, poseAt, SDF_R } from './figures-art.js';
+import { Book, BOOK_R, crouchAt, FRAME_COUNT, frameAt } from './figures-act.js';
 import { buildSolid } from './figures-solid.js';
+import { ACT, patAt } from './figures-time.js';
 import { clamp, smoothstep, easeInOutCubic } from './util.js';
 
 const N = LAYER_ORDER.length;
@@ -87,9 +93,26 @@ uniform vec2 u_side;
 uniform float u_solid;
 uniform float u_rise;
 uniform vec3 u_gold;
+uniform float u_bookOn;
+uniform sampler2D u_book;
+uniform vec4 u_bookBox; // x0, y0, width, height (cm)
+uniform vec4 u_bookA; // a frame's place in the texture
+uniform vec4 u_bookB; // the next one's
+uniform vec4 u_bookSa; // and which channel it is in
+uniform vec4 u_bookSb;
+uniform float u_bookK;
 varying vec2 vFig;
 ${GRAIN}
+float act(vec2 p, float fw) {
+  vec2 uv = (p - u_bookBox.xy) / u_bookBox.zw;
+  if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) return 0.0;
+  uv = clamp(uv, 0.004, 0.996);
+  float a = dot(textureLod(u_book, u_bookA.xy + uv * u_bookA.zw, 0.0), u_bookSa);
+  float b = dot(textureLod(u_book, u_bookB.xy + uv * u_bookB.zw, 0.0), u_bookSb);
+  return clamp(0.5 + (mix(a, b, u_bookK) - 0.5) * ${(2 * BOOK_R).toFixed(1)} / fw, 0.0, 1.0);
+}
 float cover(vec2 p, vec2 gx, vec2 gy, float fw) {
+  if (u_bookOn > 0.5) return act(p, fw);
   float keep = 1.0;
   for (int i = 0; i < NL; i++) {
     vec4 box = u_box[i];
@@ -124,6 +147,8 @@ void main() {
   float lf = cover(vFig + vec2(-d, 0.0), gx, gy, fw);
   float rt = cover(vFig + vec2(d, 0.0), gx, gy, fw);
   float rim = clamp((here - up) + u_side.x * (here - lf) + u_side.y * (here - rt), 0.0, 1.0);
+  // her arm held out slopes gently: its underside would catch a broken line of dots
+  if (u_bookOn > 0.5) rim *= smoothstep(0.1, 0.4, rim);
   vec3 col = u_dark + u_rim * (rim * u_rimK) + u_gold * (0.6 * pow(1.0 - risen, 2.5));
   gl_FragColor = vec4(col * a, a);
 }
@@ -221,7 +246,16 @@ export class Figures {
       u_solid: { value: 0 },
       u_rise: { value: 0 },
       u_gold: { value: new THREE.Vector3() },
+      u_bookOn: { value: 0 },
+      u_book: { value: null },
+      u_bookBox: { value: new THREE.Vector4() },
+      u_bookA: { value: new THREE.Vector4() },
+      u_bookB: { value: new THREE.Vector4() },
+      u_bookSa: { value: new THREE.Vector4() },
+      u_bookSb: { value: new THREE.Vector4() },
+      u_bookK: { value: 0 },
     };
+    this.actT = null; // where they are in the goat's visit (show seconds), null: not in it
     this.material = new THREE.ShaderMaterial({
       uniforms: this.u,
       vertexShader: VS,
@@ -284,7 +318,12 @@ export class Figures {
       this._last = null;
       this.mesh.visible = this.shadow.visible = true;
       this.solid.visible = !!this._solidReady;
-      if (!this._solidReady) setTimeout(() => this._buildSolid(), 9000); // the intro is over by then
+      // the intro is over by then
+      if (!this._solidReady) setTimeout(() => this._buildSolid(), 9000);
+      if (!this.book) {
+        this.book = new Book();
+        setTimeout(() => this._fillBook(), 9400);
+      }
     }
     if (now) this.onK = this.on ? 1 : 0;
   }
@@ -313,13 +352,72 @@ export class Figures {
       u.u_cell.value[i].set(...L.cell);
     });
     // the quad: the whole drawing, every pose included
-    const [bx0, by0, bx1, by1] = A.bounds;
+    const act = Book.box;
+    const bx0 = Math.min(A.bounds[0], act[0]);
+    const by0 = Math.min(A.bounds[1], act[1]);
+    const bx1 = Math.max(A.bounds[2], act[2]);
+    const by1 = Math.max(A.bounds[3], act[3]);
     this.mesh.geometry.setAttribute('position', new THREE.Float32BufferAttribute([bx0, by0, 0, bx1, by0, 0, bx1, by1, 0, bx0, by0, 0, bx1, by1, 0, bx0, by1, 0], 3));
     // the shadow: from behind their heels to well in front of them, on the ground
     const sx0 = bx0 - 20;
     const sx1 = bx1 + 20;
     this.shadow.geometry.setAttribute('position', new THREE.Float32BufferAttribute([sx0, -90, 0, sx1, -90, 0, sx1, 16, 0, sx0, -90, 0, sx1, 16, 0, sx0, 16, 0], 3));
     this.shadowU.u_feet.value.set(A.feet[0][0], A.feet[0][1], A.feet[1][0], A.feet[1][1]);
+  }
+
+  // The frames of the goat's visit, one at a time between other work; a show that starts before
+  // they are done has _tick finish them.
+  _fillBook() {
+    if (!this.book || this.u.u_book.value) return;
+    this.book.step();
+    if (this.book.ready) this._bookDone();
+    else setTimeout(() => this._fillBook(), 50);
+  }
+
+  _bookDone() {
+    const B = this.book;
+    const tex = new THREE.DataTexture(B.data, B.W, B.H, THREE.RGBAFormat, THREE.UnsignedByteType);
+    tex.minFilter = tex.magFilter = THREE.LinearFilter;
+    tex.generateMipmaps = false;
+    tex.colorSpace = THREE.NoColorSpace;
+    tex.needsUpdate = true;
+    this.u.u_book.value = tex;
+    this.u.u_bookBox.value.set(B.box[0], B.box[1], B.box[2] - B.box[0], B.box[3] - B.box[1]);
+  }
+
+  // Where they are in the goat's visit: with the show's clock; should the show end early, they
+  // finish on their own (she stands up, they take hands).
+  _act(dt) {
+    const A = this.exp.animals;
+    const ts = A && A.petting && A.t0 !== null ? this.exp.time - A.t0 : null;
+    if (ts !== null && this.u.u_book.value === null && ts > 0.5 && (this._rush = ((this._rush || 0) + 1) % 3) === 0) this._fillBook();
+    let t = this.actT;
+    if (ts !== null && (t === null || ts > t - 0.3)) t = ts >= ACT.from && ts < ACT.to ? ts : null;
+    else if (t !== null) {
+      t = Math.max(t, 0) + dt * 1.4;
+      if (t > ACT.pat && t < ACT.up && patAt(t) === 0) t = ACT.up; // from a hand at rest
+      if (t >= ACT.to) t = null;
+    }
+    this.actT = t;
+    const u = this.u;
+    const on = t !== null && !!u.u_book.value;
+    u.u_bookOn.value = on ? 1 : 0;
+    const feet = this.atlas.feet;
+    const q = on ? crouchAt(t) : 0;
+    this.shadowU.u_feet.value.set(feet[0][0], feet[0][1], feet[1][0] - 16 * q, feet[1][1] + 6 * q);
+    if (!on) return;
+    const B = this.book;
+    const f = frameAt(t);
+    const i = Math.min(FRAME_COUNT - 1, Math.floor(f));
+    const j = Math.min(FRAME_COUNT - 1, i + 1);
+    const put = (n, cell, sel) => {
+      const c = n >> 2;
+      cell.set(((c % B.cols) * B.w) / B.W, (Math.floor(c / B.cols) * B.h) / B.H, B.w / B.W, B.h / B.H);
+      sel.set(0, 0, 0, 0).setComponent(n & 3, 1);
+    };
+    put(i, u.u_bookA.value, u.u_bookSa.value);
+    put(j, u.u_bookB.value, u.u_bookSb.value);
+    u.u_bookK.value = f - i;
   }
 
   // the solid ones, made in a spare moment after the first showing (or as soon as they are needed)
@@ -376,7 +474,10 @@ export class Figures {
     const s = place.height / HIS_CM;
     this.mesh.position.set(x, 0, z);
     this.mesh.rotation.set(0, az, 0);
-    const solid = smoothstep(SOLID[0], SOLID[1], above);
+    // while she crouches only the drawing moves: the solid ones, standing, wait (the show keeps
+    // the camera level anyway, a drag gives a little)
+    const flat = (this._flat = clamp((this._flat || 0) + (this.actT !== null ? 0.05 : -0.04), 0, 1));
+    const solid = smoothstep(SOLID[0], SOLID[1], above) * (1 - flat);
     this.u.u_solid.value = solid;
     this.solid.position.copy(this.mesh.position);
     this.solid.rotation.copy(this.mesh.rotation);
@@ -407,6 +508,8 @@ export class Figures {
       u.u_xf2.value[i].set(P.dx, P.dy, L.morph ? k : 0, 0);
     });
 
+    this._act(dt);
+
     // light: the rim dims with the tree for the countdown, softens while the tree is scattered; it
     // takes the theme's gold. In the intro they are drawn with the tree, from the ground up.
     const eu = exp.u;
@@ -432,5 +535,7 @@ export class Figures {
     this.material.dispose();
     this.shadow.material.dispose();
     this.u.u_atlas.value?.dispose();
+    this.u.u_book.value?.dispose();
+    this.book = null;
   }
 }

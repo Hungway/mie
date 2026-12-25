@@ -25,7 +25,7 @@ import { TRACED } from './figures-traced.js';
 const NUM = /-?\d*\.?\d+(?:e-?\d+)?/g;
 const deg = (d) => (d * Math.PI) / 180;
 
-function parse(d) {
+export function parsePath(d) {
   const out = [];
   const re = /([MLCZ])([^MLCZ]*)/g;
   let m;
@@ -33,7 +33,7 @@ function parse(d) {
   return out;
 }
 
-function tracePath(ctx, cmds) {
+export function tracePath(ctx, cmds) {
   for (const c of cmds) {
     if (c[0] === 'M') ctx.moveTo(c[1], c[2]);
     else if (c[0] === 'L') for (let i = 1; i < c.length; i += 2) ctx.lineTo(c[i], c[i + 1]);
@@ -77,7 +77,7 @@ function onNeck(neckPivot, headPivot, n, h) {
 // and show are a layer's poses: turn by a about pivot, then move by dx, dy.
 function layers() {
   const T = TRACED.a2;
-  const parts = (list) => list.map(parse);
+  const parts = (list) => list.map(parsePath);
   const still = { a: 0 };
   const fixed = (list) => ({ parts: parts(list), pivot: [0, 0], rest: still, show: still });
   return {
@@ -359,3 +359,6 @@ export function drawPose(ctx, k = 0) {
     ctx.restore();
   }
 }
+
+// The two looking up at the sky, filled as above (figures-act.js: how the act begins and ends).
+export const showParts = (ctx) => drawPose(ctx, 1);

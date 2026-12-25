@@ -28,6 +28,7 @@ uniform float u_sizeBoost;
 uniform vec3 u_col[5];  // body, rim, hair (mane / tail / beard), accent (hooves), horn
 uniform vec4 u_bone[NB];
 uniform vec4 u_state;  // x visibility, y hair flutter, z dissolve progress (0 = whole), w world units per rig unit
+uniform float u_bold;  // 0..1: small on the ground beside the two figures, drawn firmer against the bright galaxy
 uniform vec4 u_dis;    // dissolve: x rear of the body, y length (rig units), z time since start; w stride phase (horse)
 
 attribute vec4 aSkin;  // bone a, bone b, weight of b, role (0 body, 1 rim, 2 hair, 3 horn, 4 eye, 5 hoof)
@@ -81,7 +82,7 @@ void main() {
   float px = size * u_state.w * u_pixelScale * u_sizeBoost / max(gl_Position.w, 0.1);
   float fade = 1.0;
   if (px < 1.5) {
-    fade = (px / 1.5) * (px / 1.5);
+    fade = mix((px / 1.5) * (px / 1.5), 1.0, 0.6 * u_bold);
     px = 1.5;
   }
 #ifdef OCCLUDE
@@ -92,13 +93,15 @@ void main() {
     gl_PointSize = 0.0;
     return;
   }
-  px = px * 3.2 + 2.0;
+  px = px * 3.2 + 2.0 + 3.0 * u_bold * u_pixelScale / 1000.0;
   gl_PointSize = min(px, 40.0);
   vPx = gl_PointSize;
+  fade *= 1.0 + 1.5 * u_bold;
   float occ = role > 1.5 && role < 2.5 ? 0.35 : role > 3.5 ? 0.0 : 1.0;
   vColor = vec3(clamp(aInfo.y * 2.2, 0.0, 1.0) * occ * u_state.x * fade * (dis > 0.0 ? pow(1.0 - clamp(dis * 1.3, 0.0, 1.0), 2.0) : 1.0));
   return;
 #endif
+  px *= 1.0 + 0.22 * u_bold;
   gl_PointSize = min(px, 14.0);
   vPx = gl_PointSize;
 
