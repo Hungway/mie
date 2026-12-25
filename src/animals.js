@@ -32,8 +32,8 @@ const SHOW_TEXT_FLIGHT = 1.3;
 const TEXT_FLY = 0.72;
 const TEXT_HOLD = 2.6;
 const HORSE_IN = 0.5;
-const GOAT_IN = 6.5;
-const GOAT_DECEL = 8.35; // starts to slow down
+const GOAT_IN = 7.5;
+const GOAT_DECEL = 11.1; // starts to slow down: it strolls in, and stands only about 2 s before it leaps
 const GOAT_STOP_T = 1.35; // seconds of slowing down
 const LEAP_AT = 0.85; // after the text burst
 const LEAP_T = 0.95;
@@ -1617,7 +1617,7 @@ export class Animals {
     const p = this.plan;
     const tc = ts - p.gIn;
     const T1 = p.gDecel - p.gIn;
-    const f0 = 1 / (this.petting ? 0.5 : 0.4); // strides per second: at a stroll, up to her
+    const f0 = 1 / (this.petting ? 0.5 : 0.55); // strides per second: at a stroll
     if (tc < T1) return { x: p.goatX0 + p.goatV0 * tc, phi: f0 * tc, a: 1, rate: f0 };
     const u = Math.min(1, (tc - T1) / p.gStop);
     const k = 1 - Math.pow(1 - u, 3);
@@ -1732,21 +1732,21 @@ export class Animals {
     let pitch = 0;
     let neck = track(
       [
-        [GOAT_IN, -0.06], [GOAT_DECEL + 0.6, -0.04], [GOAT_DECEL + 1.5, 0.12], [10.6, 0.26], [11.4, 0.28], [11.8, 0.33],
-        [12.4, 0.18], [12.9, 0.24], [tb + 0.05, 0.24], [tb + 0.2, 0.36], [tb + 0.42, 0.32], [tb + 0.8, 0.12],
+        [GOAT_IN, -0.06], [GOAT_DECEL + 0.6, -0.04], [GOAT_DECEL + 1.5, 0.12], [GOAT_DECEL + 2.3, 0.26],
+        [tb + 0.05, 0.24], [tb + 0.2, 0.36], [tb + 0.42, 0.32], [tb + 0.8, 0.12],
       ],
       ts
     );
     let head = track(
       [
-        [GOAT_IN, 0.0], [GOAT_DECEL + 0.9, 0.04], [GOAT_DECEL + 1.8, 0.32], [10.8, 0.44], [11.4, 0.42], [11.8, 0.58],
-        [12.4, 0.3], [12.9, 0.44], [tb + 0.05, 0.44], [tb + 0.18, 0.66], [tb + 0.45, 0.6], [tb + 0.8, 0.52],
+        [GOAT_IN, 0.0], [GOAT_DECEL + 0.9, 0.04], [GOAT_DECEL + 1.8, 0.32], [GOAT_DECEL + 2.4, 0.44],
+        [tb + 0.05, 0.44], [tb + 0.18, 0.66], [tb + 0.45, 0.6], [tb + 0.8, 0.52],
       ],
       ts
     );
     // a little life while waiting: a slow head tilt and an ear-flick-like toss
     const waiting = smoothstep(GOAT_DECEL + 1.2, GOAT_DECEL + 2.0, ts) * (1 - smoothstep(tb, tb + 0.1, ts));
-    head += waiting * (0.03 * Math.sin(ts * 1.4) + 0.05 * Math.exp(-Math.pow((ts - 12.05) / 0.09, 2)));
+    head += waiting * (0.03 * Math.sin(ts * 1.4) + 0.05 * Math.exp(-Math.pow((ts - 13.45) / 0.09, 2)));
     const pet = this.petting && ts < tb + 0.8;
     const press = pet ? smoothstep(ACT.pat - 0.15, ACT.pat, ts) * (1 - smoothstep(ACT.up, ACT.up + 0.3, ts)) * (1 - patAt(ts)) : 0;
     if (pet) {
@@ -1764,7 +1764,7 @@ export class Animals {
     if (pet) {
       tail = track([[p.gDecel, 0.45], [p.gDecel + 1.6, 0.2], [ACT.pat, 0.25], [tb + 0.4, 0.2], [tb + 0.8, 0.5]], ts);
       tail += 0.3 * smoothstep(ACT.pat - 0.4, ACT.pat, ts) * (1 - smoothstep(ACT.up, ACT.up + 0.4, ts)) * Math.sin(ts * 11);
-    } else for (const at of [10.3, 12.7, 13.6]) tail += 0.5 * Math.exp(-Math.pow((ts - at) / 0.07, 2));
+    } else for (const at of [12.9, 13.6]) tail += 0.5 * Math.exp(-Math.pow((ts - at) / 0.07, 2));
     tail += sw * 0.12 * Math.sin(2 * TAU * (phi - 0.1));
 
     // crouch: haunches sink first, the forehand follows; nose stays on the text
@@ -1788,13 +1788,6 @@ export class Animals {
           hx = nx + sweep * (-0.5 + ease(s));
           hy = (L.fore ? 0.22 : 0.17) * Math.pow(sw, 0.7) * Math.sin(Math.PI * s);
         }
-      }
-      // weight shift: the near hind rests on its toe for a while
-      if (!L.fore && L.near && !this.petting) {
-        const rest = smoothstep(10.9, 11.2, ts) * (1 - smoothstep(11.9, 12.2, ts));
-        hx += 0.035 * rest;
-        hy += 0.04 * rest;
-        ry -= 0.008 * rest;
       }
       legT.push([hx, hy]);
     }
