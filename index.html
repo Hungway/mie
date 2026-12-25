@@ -76,28 +76,212 @@
         push('rejection', r && (r.stack || r.message) ? r.stack || r.message : String(r));
         fatal('rejection');
       });
-      // The plain readout: the few lines that still tell the story when src/diag.js itself could
-      // not load or draw (a webview that refuses a script, an overlay that throws while building).
-      function plainDiag(why) {
+      var diagScriptAdded = false;
+      function buildId() {
+        try {
+          var meta = document.querySelector('meta[name="glt-build"]');
+          return (meta && meta.content) || '?';
+        } catch (e) {
+          return '?';
+        }
+      }
+      function copyText(text, btn) {
+        var done = function (ok) {
+          if (!btn) return;
+          var orig = btn.getAttribute('data-label') || btn.textContent;
+          btn.setAttribute('data-label', orig);
+          btn.textContent = ok ? '已复制 ✓' : '请长按全选复制';
+          setTimeout(function () { btn.textContent = orig; }, 2200);
+        };
+        var legacy = function () {
+          try {
+            var ta = document.createElement('textarea');
+            ta.value = text;
+            ta.setAttribute('readonly', '');
+            ta.style.cssText = 'position:fixed;top:-9999px;left:0;opacity:0';
+            document.body.appendChild(ta);
+            ta.focus();
+            ta.select();
+            ta.setSelectionRange(0, text.length);
+            var ok = !!(document.execCommand && document.execCommand('copy'));
+            document.body.removeChild(ta);
+            return ok;
+          } catch (e) {
+            return false;
+          }
+        };
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(legacy()); });
+            return;
+          }
+        } catch (e) {}
+        done(legacy());
+      }
+      function freshUrl() {
+        var base = location.pathname + '?nosw&v=' + Date.now();
+        return base + (diag ? '&diag' : '') + location.hash;
+      }
+      function loadDiagScript() {
+        if (diagScriptAdded) return;
+        diagScriptAdded = true;
+        try {
+          var s = document.createElement('script');
+          s.src = './src/diag.js';
+          s.onerror = function () { plainDiag('src/diag.js 没能加载'); };
+          (document.head || document.documentElement).appendChild(s);
+        } catch (x) {
+          plainDiag('诊断脚本没能插入: ' + x);
+        }
+      }
+      function resourceSummary() {
+        try {
+          if (!window.performance || !performance.getEntriesByType) return '(no resource timing)';
+          var list = performance.getEntriesByType('resource') || [];
+          var js = list.filter(function (r) { return /\.(js|mjs)(\?|$)/.test(r.name); });
+          var slow = js.slice().sort(function (a, b) { return (b.duration || 0) - (a.duration || 0); }).slice(0, 3);
+          var tail = slow.map(function (r) {
+            var name = String(r.name).split('/').pop().split('?')[0];
+            return name + ' ' + Math.round(r.duration || 0) + 'ms';
+          }).join(', ');
+          return list.length + ' total, ' + js.length + ' js' + (tail ? ' (slowest: ' + tail + ')' : '');
+        } catch (e) {
+          return '(resource probe threw)';
+        }
+      }
+      // One compact line about this browser, build and graphics, so a screenshot of the failure
+      // screen or inline readout already tells which engine, build and WebGL path ran.
+      function probeLine(skipGl) {
+        var parts = ['build ' + buildId()];
+        try {
+          var ua = navigator.userAgent || '';
+          var cr = /Chrome\/([\d.]+)/.exec(ua);
+          parts.push('Chromium ' + (cr ? cr[1] : '?'));
+          var xw = /XWEB\/(\d+)/.exec(ua);
+          if (xw) parts.push('XWeb ' + xw[1]);
+          var wx = /MicroMessenger\/([\d.]+)/.exec(ua);
+          if (wx) parts.push('WeChat ' + wx[1]);
+        } catch (e) {}
+        if (skipGl) {
+          parts.push('等待模块下载');
+          return parts.join(' · ');
+        }
+        try {
+          var existing = window.__exp && window.__exp.renderer && window.__exp.renderer.getContext && window.__exp.renderer.getContext();
+          if (existing) {
+            parts.push('WebGL2 ' + (existing.isContextLost && existing.isContextLost() ? 'LOST' : '✓'));
+            var dbg0 = existing.getExtension && existing.getExtension('WEBGL_debug_renderer_info');
+            var name0 = dbg0 ? existing.getParameter(dbg0.UNMASKED_RENDERER_WEBGL) : existing.getParameter(existing.RENDERER);
+            if (name0) parts.push(String(name0).slice(0, 80));
+            return parts.join(' · ');
+          }
+          var mkCv = function () { return document.createElement('canvas'); };
+          var why2 = '';
+          var cv = mkCv();
+          cv.addEventListener('webglcontextcreationerror', function (e) { why2 = e.statusMessage || ''; });
+          var gl = cv.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance' });
+          var hpOk = !!gl;
+          if (!gl) {
+            cv = mkCv();
+            cv.addEventListener('webglcontextcreationerror', function (e) { if (!why2) why2 = e.statusMessage || ''; });
+            gl = cv.getContext('webgl2');
+          }
+          parts.push('WebGL2 ' + (gl ? (hpOk ? '✓' : '✓(no-hp)') : '✗' + (why2 ? '(' + why2.slice(0, 40) + ')' : '')));
+          if (!gl) {
+            cv = mkCv();
+            gl = cv.getContext('webgl') || cv.getContext('experimental-webgl');
+            parts.push('WebGL1 ' + (gl ? '✓' : '✗'));
+          }
+          if (gl) {
+            var dbg = gl.getExtension('WEBGL_debug_renderer_info');
+            var name = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+            parts.push(String(name || '?').slice(0, 80));
+            var lose = gl.getExtension('WEBGL_lose_context');
+            if (lose) lose.loseContext();
+          }
+        } catch (e) {
+          parts.push('GL probe: ' + e);
+        }
+        return parts.join(' · ');
+      }
+      function formatPlainDiag(why) {
+        var lines = ['星河灯树 · 诊断（离线简版）', '触发: ' + (why || '-')];
+        lines.push('概况: ' + probeLine(false));
+        var m = D.marks || {};
+        lines.push('里程碑: ' + (Object.keys(m).length ? Object.keys(m).map(function (k) { return k + ' ' + m[k] + 'ms'; }).join(' · ') : '(none)'));
+        var err1 = firstErrLine();
+        lines.push('首条错误: ' + (err1 || '(none)'));
+        try {
+          var sw = navigator.serviceWorker;
+          lines.push('SW: ' + (sw ? (sw.controller ? 'controlling' : 'not controlling') : 'none'));
+        } catch (e) {
+          lines.push('SW: threw ' + e);
+        }
+        lines.push('资源: ' + resourceSummary());
+        try { lines.push('URL: ' + location.href); } catch (e) {}
+        try { lines.push('UA: ' + navigator.userAgent); } catch (e) {}
+        lines.push('');
+        var evs = D.events || [];
+        if (!evs.length) lines.push('(无事件记录)');
+        else evs.forEach(function (ev) { lines.push(ev.t + 'ms [' + ev.kind + '] ' + ev.text); });
+        return lines.join('\n');
+      }
+      // The inline readout: works with zero network requests and keeps the live error record,
+      // both when src/diag.js cannot load under ?diag and when tapping 「诊断」 in-place.
+      function plainDiag(why, allowClose) {
         ready(function () {
           var box = document.getElementById('glt-diag-body');
           if (box && box.firstChild) return;
-          if (document.getElementById('glt-plain-diag')) return;
-          var el = document.createElement('pre');
-          el.id = 'glt-plain-diag';
-          el.style.cssText = 'position:fixed;top:0;left:0;right:0;bottom:0;z-index:101;margin:0;overflow:auto;background:#04060c;color:#f2e6cf;' +
-            'font:13px/1.5 ui-monospace,Menlo,Consolas,monospace;padding:14px;white-space:pre-wrap;word-break:break-all;' +
-            'user-select:text;-webkit-user-select:text';
-          var lines = ['星河灯树 · 诊断（简版）', why];
-          try { lines.push('UA: ' + navigator.userAgent); } catch (e) {}
-          var meta = document.querySelector('meta[name="glt-build"]');
-          lines.push('build: ' + ((meta && meta.content) || '?'));
-          var m = D.marks || {};
-          lines.push('milestones: ' + (Object.keys(m).length ? Object.keys(m).map(function (k) { return k + ' ' + m[k] + ' ms'; }).join(' · ') : '(none)'));
-          lines.push('');
-          (D.events || []).forEach(function (ev) { lines.push(ev.t + ' ms ' + ev.kind + ' ' + ev.text); });
-          el.textContent = lines.join('\n');
-          document.body.appendChild(el);
+          var existing = document.getElementById('glt-plain-diag');
+          if (existing) {
+            var pre0 = document.getElementById('glt-plain-diag-pre');
+            if (pre0) pre0.textContent = formatPlainDiag(why);
+            return;
+          }
+          var wrap = document.createElement('section');
+          wrap.id = 'glt-plain-diag';
+          wrap.setAttribute('aria-label', '星河灯树诊断');
+          wrap.style.cssText = 'position:fixed;top:env(safe-area-inset-top,0px);left:0;right:0;bottom:0;z-index:101;display:flex;flex-direction:column;background:#04060c;color:#f2e6cf;' +
+            'font:13px/1.5 ui-monospace,Menlo,Consolas,monospace;box-sizing:border-box;touch-action:pan-y';
+          var bar = document.createElement('div');
+          bar.style.cssText = 'flex:none;display:flex;gap:8px;align-items:center;padding:10px 12px;background:#0a0d18;border-bottom:1px solid rgba(242,210,155,.3)';
+          var ttl = document.createElement('b');
+          ttl.style.cssText = 'font-size:15px;color:#f2d29b;flex:1';
+          ttl.textContent = '星河灯树 · 诊断';
+          bar.appendChild(ttl);
+          var pre = document.createElement('pre');
+          pre.id = 'glt-plain-diag-pre';
+          pre.style.cssText = 'flex:1;margin:0;overflow:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:12px 14px 48px;white-space:pre-wrap;word-break:break-all;user-select:text;-webkit-user-select:text';
+          var mkBtn = function (label, fn) {
+            var b = document.createElement('button');
+            b.type = 'button';
+            b.textContent = label;
+            b.style.cssText = 'font:inherit;font-size:13px;color:#f2d29b;background:none;border:1px solid rgba(242,210,155,.45);border-radius:14px;padding:4px 11px;min-height:40px';
+            b.addEventListener('click', function () { fn(b); });
+            bar.appendChild(b);
+            return b;
+          };
+          mkBtn('复制', function (b) { copyText(pre.textContent || '', b); });
+          mkBtn('清缓存重试', function () { location.href = freshUrl(); });
+          if (allowClose) {
+            mkBtn('关闭', function () {
+              if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
+            });
+          }
+          wrap.appendChild(bar);
+          wrap.appendChild(pre);
+          ['pointerdown', 'touchstart', 'wheel', 'keydown', 'selectstart', 'contextmenu'].forEach(function (t) {
+            wrap.addEventListener(t, function (e) { e.stopPropagation(); });
+          });
+          pre.textContent = formatPlainDiag(why);
+          document.body.appendChild(wrap);
+          var prevHook = D.onevent;
+          D.onevent = function () {
+            if (prevHook) try { prevHook(); } catch (e) {}
+            if (document.getElementById('glt-plain-diag-pre')) {
+              pre.textContent = formatPlainDiag(why);
+            }
+          };
         });
       }
       if (diag) {
@@ -114,103 +298,112 @@
             };
           } catch (x) {}
         });
-        try {
-          var s = document.createElement('script');
-          s.src = './src/diag.js';
-          s.onerror = function () { plainDiag('src/diag.js 没能加载'); };
-          (document.head || document.documentElement).appendChild(s);
-        } catch (x) {
-          plainDiag('诊断脚本没能插入: ' + x);
-        }
-        // if the readout has not drawn itself by now, show the raw record instead of a black page
-        setTimeout(function () { plainDiag('诊断页 2.5 秒内没有画出来'); }, 2500);
+        loadDiagScript();
+        // if the readout has not drawn itself by now, show the inline record instead of a black page
+        setTimeout(function () { plainDiag('诊断页 2.5 秒内没有画出来', false); }, 2500);
       }
-      // One line about this browser and its graphics, for the failure notice: a screenshot of the
-      // black page then says which engine it is and whether WebGL2 exists at all.
-      function probeLine() {
-        var parts = [];
+      function firstErrLine() {
         try {
-          var ua = navigator.userAgent || '';
-          var cr = /Chrome\/([\d.]+)/.exec(ua);
-          parts.push('Chromium ' + (cr ? cr[1] : '?'));
-          var xw = /XWEB\/(\d+)/.exec(ua);
-          if (xw) parts.push('XWeb ' + xw[1]);
+          var ev = D.events || [];
+          for (var i = 0; i < ev.length; i++) {
+            if (ev[i].kind === 'error' || ev[i].kind === 'rejection' || ev[i].kind === 'load') {
+              return ev[i].text.split('\n')[0].slice(0, 120);
+            }
+          }
         } catch (e) {}
-        try {
-          var cv = document.createElement('canvas');
-          var gl = cv.getContext('webgl2');
-          parts.push('WebGL2 ' + (gl ? '✓' : '✗'));
-          if (!gl) {
-            gl = cv.getContext('webgl') || cv.getContext('experimental-webgl');
-            parts.push('WebGL1 ' + (gl ? '✓' : '✗'));
+        return '';
+      }
+      function renderNotice(opts) {
+        ready(function () {
+          if (opts.onlyBeforeFirstFrame && D.marks.firstframe != null) return;
+          var old = document.getElementById('glt-fail');
+          if (old && old.parentNode) old.parentNode.removeChild(old);
+          var el = document.createElement('div');
+          el.id = 'glt-fail';
+          el.style.cssText = 'position:fixed;left:50%;top:46%;transform:translate(-50%,-50%);z-index:50;width:88%;max-width:28em;text-align:center;' +
+            'font:400 15px/1.85 "Noto Serif SC","Songti SC","STSong",serif;letter-spacing:.06em;color:rgba(242,210,155,.88)';
+          var message = document.createElement('div');
+          message.setAttribute('role', 'status');
+          message.textContent = opts.title;
+          el.appendChild(message);
+          if (opts.cause) {
+            var why2 = document.createElement('div');
+            why2.style.cssText = 'font-size:13px;opacity:.78;letter-spacing:.04em';
+            why2.textContent = opts.cause;
+            el.appendChild(why2);
           }
-          if (gl) {
-            var dbg = gl.getExtension('WEBGL_debug_renderer_info');
-            var name = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
-            parts.push(String(name || '?').slice(0, 90));
-            var lose = gl.getExtension('WEBGL_lose_context');
-            if (lose) lose.loseContext();
+          var probe = document.createElement('div');
+          probe.style.cssText = 'margin-top:8px;font:12px/1.55 ui-monospace,Menlo,Consolas,monospace;opacity:.65;letter-spacing:0;word-break:break-word';
+          probe.textContent = probeLine(opts.skipGl);
+          el.appendChild(probe);
+          if (opts.detail) {
+            var det = document.createElement('div');
+            det.style.cssText = 'margin-top:4px;font:11.5px/1.5 ui-monospace,Menlo,Consolas,monospace;opacity:.55;letter-spacing:0;word-break:break-all';
+            det.textContent = opts.detail;
+            el.appendChild(det);
           }
-        } catch (e) {
-          parts.push('GL probe: ' + e);
-        }
-        return parts.join(' · ');
+          var actions = document.createElement('div');
+          actions.style.cssText = 'margin-top:8px;display:inline-flex;gap:14px;align-items:center;justify-content:center;flex-wrap:wrap';
+          var link = document.createElement('a');
+          link.href = (location.search ? location.search + '&diag' : '?diag') + location.hash;
+          link.textContent = '诊断';
+          link.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;color:rgba(242,210,155,.78);font-size:13px;letter-spacing:.12em';
+          // Open diagnostics in-place so the live error record is preserved and tapping never
+          // depends on a second GitHub Pages navigation; src/diag.js upgrades it if reachable.
+          link.addEventListener('click', function (e) {
+            e.preventDefault();
+            if (D.openDiag) { D.openDiag(); return; }
+            plainDiag(opts.why || '手动打开诊断', true);
+            loadDiagScript();
+          });
+          actions.appendChild(link);
+          var retry = document.createElement('a');
+          retry.href = freshUrl();
+          retry.textContent = '刷新重试';
+          retry.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;color:rgba(242,210,155,.65);font-size:13px;letter-spacing:.1em';
+          actions.appendChild(retry);
+          el.appendChild(actions);
+          document.body.appendChild(el);
+        });
       }
       function showFail(why) {
         if (failed || D.marks.firstframe != null) return;
         failed = true;
         push('fail', why);
         if (diag) return;
-        ready(function () {
-          if (D.marks.firstframe != null) return;
-          var el = document.createElement('div');
-          el.id = 'glt-fail';
-          el.style.cssText = 'position:fixed;left:50%;top:46%;transform:translate(-50%,-50%);z-index:50;width:86%;max-width:26em;text-align:center;' +
-            'font:400 15px/1.9 "Noto Serif SC","Songti SC","STSong",serif;letter-spacing:.08em;color:rgba(242,210,155,.86)';
-          var message = document.createElement('div');
-          message.setAttribute('role', 'status');
-          var weixin = /MicroMessenger/i.test(navigator.userAgent || '');
-          message.textContent = weixin
-            ? '这个浏览器暂时打不开星河灯树，可点右上角 ··· 选「在浏览器打开」'
-            : '这个浏览器暂时打不开星河灯树，请换用 Chrome 或 Safari';
-          // the reason in a few words, read from the record: a phone screenshot then says enough
-          var cause = '';
-          try {
-            var ev = D.events || [];
-            for (var i = ev.length - 1; i >= 0 && !cause; i--) {
-              if (ev[i].kind === 'error' || ev[i].kind === 'rejection' || ev[i].kind === 'load') {
-                if (/WebGL/i.test(ev[i].text)) cause = '（图形 WebGL2 不可用）';
-                else if (/SyntaxError|Unexpected/i.test(ev[i].text)) cause = '（脚本语法不支持）';
-                else if (/import|module/i.test(ev[i].text)) cause = '（模块没能加载）';
-              }
-            }
-          } catch (x) {}
-          el.appendChild(message);
-          if (cause) {
-            var why2 = document.createElement('div');
-            why2.style.cssText = 'font-size:13px;opacity:.75;letter-spacing:.06em';
-            why2.textContent = cause;
-            el.appendChild(why2);
-          }
-          var probe = document.createElement('div');
-          probe.style.cssText = 'margin-top:6px;font-size:12px;line-height:1.6;opacity:.6;letter-spacing:0';
-          probe.textContent = probeLine();
-          el.appendChild(probe);
-          var link = document.createElement('a');
-          link.href = (location.search ? location.search + '&diag' : '?diag') + location.hash;
-          link.textContent = '诊断';
-          link.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;color:rgba(242,210,155,.65);font-size:13px;letter-spacing:.15em';
-          // an explicit navigation, in case a webview swallows the plain link tap
-          link.addEventListener('click', function (e) {
-            try {
-              e.preventDefault();
-              location.href = link.href;
-            } catch (x) {}
-          });
-          el.appendChild(link);
-          document.body.appendChild(el);
-        });
+        var weixin = /MicroMessenger/i.test(navigator.userAgent || '');
+        var errLine = firstErrLine();
+        var slowLoad = why === 'no frame' && D.marks.module == null && !errLine;
+        var title = slowLoad
+          ? (weixin ? '正在加载星河灯树（网络较慢），可稍等或点右上角 ··· 选「在浏览器打开」' : '正在加载星河灯树（网络较慢），请稍等或刷新重试')
+          : (weixin ? '这个浏览器暂时打不开星河灯树，可点右上角 ··· 选「在浏览器打开」' : '这个浏览器暂时打不开星河灯树，请换用 Chrome 或 Safari');
+        var cause = '';
+        if (slowLoad) cause = '（模块下载较慢，尚未开始渲染）';
+        else if (/Error creating WebGL context/i.test(errLine)) cause = '（WebGL2 上下文创建失败）';
+        else if (/webglcontextlost/i.test(errLine)) cause = '（GPU 上下文丢失）';
+        else if (/SyntaxError|Unexpected/i.test(errLine)) cause = '（脚本语法不支持）';
+        else if (/failed to load/i.test(errLine)) cause = '（脚本加载失败）';
+        else if (why === 'no frame') cause = '（首帧渲染超时）';
+        var m = D.marks || {};
+        var reached = Object.keys(m).length ? '已到: ' + Object.keys(m).join('→') : '已到: (模块未运行)';
+        var detail = errLine ? reached + ' · ' + errLine : reached + ' · ' + resourceSummary();
+        renderNotice({ onlyBeforeFirstFrame: true, title: title, cause: cause, detail: detail, skipGl: slowLoad, why: why });
       }
+      D.onContextLost = function () {
+        if (diag) return;
+        var weixin = /MicroMessenger/i.test(navigator.userAgent || '');
+        renderNotice({
+          onlyBeforeFirstFrame: false,
+          title: weixin ? '画面图形上下文已丢失，可刷新或点右上角 ··· 选「在浏览器打开」' : '画面图形上下文已丢失，请刷新重试',
+          cause: '（GPU 上下文丢失且未自动恢复）',
+          detail: 'webglcontextlost · frames=' + (window.__exp ? window.__exp._frames || 0 : 0),
+          skipGl: false,
+          why: 'webglcontextlost',
+        });
+      };
+      D.onContextRestored = function () {
+        hideFail();
+      };
       function hideFail() {
         var el = document.getElementById('glt-fail');
         if (el) el.parentNode.removeChild(el);
@@ -241,7 +434,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#05070e" />
   <!-- written by tools/stamp-version.mjs at deploy; sw.js compares it with its own build -->
-  <meta name="glt-build" content="f74b1682ab" />
+  <meta name="glt-build" content="5bada1e8b4" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />

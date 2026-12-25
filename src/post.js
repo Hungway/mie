@@ -11,28 +11,37 @@ import { QUAD_VS, DOWN_FS, UP_FS, COMPOSITE_FS } from './shaders.js';
 const LEVELS = 5;
 const WEIGHTS = [1.0, 0.9, 0.68, 0.42, 0.2];
 
-// Can this context draw into an RGBA16F texture? Asked once, of the GL itself.
+// Can this context draw into an RGBA16F texture with a depth buffer (matching makeTarget)?
 function halfFloatRenderable(renderer) {
   const gl = renderer.getContext();
   const ext = renderer.extensions;
   if (!ext.has('EXT_color_buffer_float') && !ext.has('EXT_color_buffer_half_float')) return false;
   let tex = null;
   let fb = null;
+  let rb = null;
   try {
     tex = gl.createTexture();
     fb = gl.createFramebuffer();
-    if (!tex || !fb) return false;
+    rb = gl.createRenderbuffer();
+    if (!tex || !fb || !rb) return false;
     gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, 4, 4, 0, gl.RGBA, gl.HALF_FLOAT, null);
+    gl.bindRenderbuffer(gl.RENDERBUFFER, rb);
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24 || gl.DEPTH_COMPONENT16, 4, 4);
     gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, rb);
     return gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
   } catch {
     return false;
   } finally {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindRenderbuffer(gl.RENDERBUFFER, null);
     gl.bindTexture(gl.TEXTURE_2D, null);
     if (fb) gl.deleteFramebuffer(fb);
+    if (rb) gl.deleteRenderbuffer(rb);
     if (tex) gl.deleteTexture(tex);
     renderer.resetState(); // three's cached GL state no longer matches the bindings above
   }

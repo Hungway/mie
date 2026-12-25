@@ -164,13 +164,7 @@ sound.unlock(false);
 if (sound.running) startMusicOnce();
 // 微信: a callback from its JS bridge may start sound the way a tap does, so the first touch is not
 // needed there. Same entry as a tap; if the context still waits, the hint stays and a tap finishes it.
-const weixin = (() => {
-  try {
-    return /MicroMessenger/i.test(navigator.userAgent);
-  } catch {
-    return false;
-  }
-})();
+const weixin = /MicroMessenger/i.test(navigator.userAgent || '');
 if (weixin) {
   const viaWeixin = () => {
     try {

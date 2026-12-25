@@ -81,8 +81,33 @@ export class Experience {
     this.pulse = new THREE.Vector4(0, 0, 0, -1);
     this.listeners = {};
 
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, powerPreference: 'high-performance' });
+    this._contextLost = false;
+    this._contextLostCount = 0;
+    this._contextLostTimer = 0;
+    this.renderer = this._createRenderer(canvas);
     window.__gltDiag?.mark('renderer');
+    canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      this._contextLost = true;
+      this._contextLostCount++;
+      window.__gltDiag?.push?.('error', 'webglcontextlost (#' + this._contextLostCount + ', frames=' + (this._frames || 0) + ')');
+      clearTimeout(this._contextLostTimer);
+      if (this._frames > 0) {
+        this._contextLostTimer = setTimeout(() => {
+          if (this._contextLost) window.__gltDiag?.onContextLost?.();
+        }, 3500);
+      }
+    });
+    canvas.addEventListener('webglcontextrestored', () => {
+      clearTimeout(this._contextLostTimer);
+      this._contextLost = false;
+      window.__gltDiag?.push?.('mark', 'contextrestored');
+      window.__gltDiag?.onContextRestored?.();
+      this.post?.setSize(this.u.u_res.value.x || 1, this.u.u_res.value.y || 1);
+      for (const k of ['u_glyphs', 'u_note', 'u_scenes']) {
+        if (this.u?.[k]?.value) this.u[k].value.needsUpdate = true;
+      }
+    });
     this.renderer.autoClear = false;
     this.renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
     this.renderer.toneMapping = THREE.NoToneMapping;
@@ -133,6 +158,27 @@ export class Experience {
     this.clock = new THREE.Clock();
     this._loop = this._loop.bind(this);
     requestAnimationFrame(this._loop);
+  }
+
+  _createRenderer(canvas) {
+    // Some Android webviews reject powerPreference: 'high-performance' even when plain webgl2 works
+    // (three throws instead of falling back), so retry with default attributes before giving up.
+    const opts = { canvas, antialias: false, alpha: false };
+    let firstErr = null;
+    try {
+      return new THREE.WebGLRenderer({ ...opts, powerPreference: 'high-performance' });
+    } catch (e) {
+      firstErr = e;
+      window.__gltDiag?.push?.('warn', 'WebGLRenderer(high-performance) failed, retrying default: ' + (e?.message || e));
+    }
+    try {
+      return new THREE.WebGLRenderer(opts);
+    } catch (e) {
+      window.__gltDiag?.push?.('warn', 'WebGLRenderer(default) failed, trying bare webgl2: ' + (e?.message || e));
+    }
+    const gl = canvas.getContext('webgl2', { antialias: false, alpha: false }) || canvas.getContext('webgl2');
+    if (gl) return new THREE.WebGLRenderer({ ...opts, context: gl });
+    throw firstErr;
   }
 
   on(evt, fn) {
@@ -926,6 +972,7 @@ export class Experience {
 
   _loop(now = performance.now()) {
     requestAnimationFrame(this._loop);
+    if (this._contextLost || this.renderer.getContext().isContextLost()) return;
     const gap = this._lastFrame ? now - this._lastFrame : 0;
     this._lastFrame = now;
     const dt = Math.min(this.clock.getDelta(), 0.05);
@@ -991,6 +1038,7 @@ export class Experience {
     this.renderer.render(this.skyScene, this.skyCam);
     if (!this.debugNoScene) this.renderer.render(this.scene, this.camera);
     this.post.end(this.time);
+    if (this._contextLost || this.renderer.getContext().isContextLost()) return;
 
     this._frames = (this._frames || 0) + 1;
     if (this._frames === 1) {

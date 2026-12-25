@@ -105,8 +105,15 @@
   function glInfo() {
     var rows = [];
     var made = {};
-    ['webgl2', 'webgl'].forEach(function (kind) {
-      var label = kind === 'webgl2' ? 'WebGL2' : 'WebGL1';
+    [
+      ['webgl2_hp', 'webgl2', 'WebGL2 (high-perf)', { antialias: false, alpha: false, powerPreference: 'high-performance', failIfMajorPerformanceCaveat: false }],
+      ['webgl2', 'webgl2', 'WebGL2 (default)', { failIfMajorPerformanceCaveat: false }],
+      ['webgl', 'webgl', 'WebGL1', { failIfMajorPerformanceCaveat: false }],
+    ].forEach(function (spec) {
+      var key = spec[0];
+      var kind = spec[1];
+      var label = spec[2];
+      var attrs = spec[3];
       try {
         var cv = document.createElement('canvas');
         var why = '';
@@ -115,17 +122,18 @@
         });
         var gl = null;
         try {
-          gl = cv.getContext(kind, { failIfMajorPerformanceCaveat: false }) || (kind === 'webgl' ? cv.getContext('experimental-webgl') : null);
+          gl = cv.getContext(kind, attrs) || (kind === 'webgl' ? cv.getContext('experimental-webgl') : null);
         } catch (e) {
           why = String(e);
         }
-        made[kind] = gl;
+        made[key] = gl;
         rows.push([label, gl ? '✓ created' : '✗ failed' + (why ? ': ' + why : '')]);
       } catch (e) {
         rows.push([label, 'probe threw: ' + e]);
       }
     });
-    var gl = made.webgl2 || made.webgl;
+    var g2 = made.webgl2 || made.webgl2_hp;
+    var gl = g2 || made.webgl;
     if (gl) {
       try {
         var dbg = gl.getExtension('WEBGL_debug_renderer_info');
@@ -146,7 +154,7 @@
           'MAX_TEXTURE_IMAGE_UNITS',
           'MAX_RENDERBUFFER_SIZE',
         ];
-        if (made.webgl2) names.push('MAX_SAMPLES', 'MAX_DRAW_BUFFERS');
+        if (g2) names.push('MAX_SAMPLES', 'MAX_DRAW_BUFFERS');
         var lim = names.map(function (n) {
           return n + ' ' + gl.getParameter(gl[n]);
         });
@@ -167,7 +175,6 @@
         rows.push(['highp float', 'query threw: ' + e]);
       }
       try {
-        var g2 = made.webgl2;
         var want = ['EXT_color_buffer_float', 'EXT_color_buffer_half_float', 'OES_texture_float_linear', 'EXT_float_blend', 'KHR_parallel_shader_compile', 'WEBGL_multisampled_render_to_texture'];
         var have = (g2 || gl).getSupportedExtensions() || [];
         rows.push([
@@ -178,12 +185,12 @@
             })
             .concat([have.length + ' in all']),
         ]);
-        if (g2) rows.push(['RGBA16F target', halfFloatTarget(g2) ? '✓ complete' : '✗ incomplete']);
+        if (g2) rows.push(['RGBA16F+depth', halfFloatTarget(g2) ? '✓ complete' : '✗ incomplete']);
       } catch (e) {
         rows.push(['extensions', 'query threw: ' + e]);
       }
     }
-    ['webgl2', 'webgl'].forEach(function (k) {
+    ['webgl2_hp', 'webgl2', 'webgl'].forEach(function (k) {
       try {
         var lose = made[k] && made[k].getExtension('WEBGL_lose_context');
         if (lose) lose.loseContext();
@@ -196,14 +203,22 @@
       if (!gl.getExtension('EXT_color_buffer_float') && !gl.getExtension('EXT_color_buffer_half_float')) return false;
       var tex = gl.createTexture();
       var fb = gl.createFramebuffer();
-      if (!tex || !fb) return false;
+      var rb = gl.createRenderbuffer();
+      if (!tex || !fb || !rb) return false;
       gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, 4, 4, 0, gl.RGBA, gl.HALF_FLOAT, null);
+      gl.bindRenderbuffer(gl.RENDERBUFFER, rb);
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24 || gl.DEPTH_COMPONENT16, 4, 4);
       gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, rb);
       var ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.bindRenderbuffer(gl.RENDERBUFFER, null);
       gl.deleteFramebuffer(fb);
+      gl.deleteRenderbuffer(rb);
       gl.deleteTexture(tex);
       return ok;
     } catch (e) {
@@ -268,7 +283,7 @@
       'scene',
       'quality ' + (exp.quality && exp.quality.id) + ' · frames ' + (exp._frames || 0) + ' · intro ' + (exp.introTime || 0).toFixed(1) + ' s · dpr ' + exp._dpr + ' · post ' + (exp.post && exp.post.hdr === false ? '8-bit' : 'half-float'),
     ]);
-    if (caps) rows.push(['renderer', 'precision ' + caps.precision + ' · maxSamples ' + caps.maxSamples + ' · lost ' + (r.getContext().isContextLost() ? 'YES' : 'no')]);
+    if (caps) rows.push(['renderer', 'precision ' + caps.precision + ' · maxSamples ' + caps.maxSamples + ' · lost ' + (r.getContext().isContextLost() ? 'YES' : 'no') + (exp._contextLostCount ? ' (count ' + exp._contextLostCount + ')' : '')]);
     if (r && r.info) {
       var progs = r.info.programs || [];
       var bad = progs.filter(function (p) {
@@ -307,14 +322,43 @@
       bar.appendChild(b);
       return b;
     };
-    btn('复制', function () {
+    var copyBtn = btn('复制', function () {
+      var text = '';
+      try { text = box.innerText || ''; } catch (e) {}
+      var feedback = function (ok) {
+        copyBtn.textContent = ok ? '已复制 ✓' : '请长按选中';
+        setTimeout(function () { copyBtn.textContent = '复制'; }, 2200);
+      };
+      var legacy = function () {
+        try {
+          var ta = document.createElement('textarea');
+          ta.value = text;
+          ta.setAttribute('readonly', '');
+          ta.style.cssText = 'position:fixed;top:-9999px;left:0;opacity:0';
+          document.body.appendChild(ta);
+          ta.focus();
+          ta.select();
+          ta.setSelectionRange(0, text.length);
+          var ok = !!(document.execCommand && document.execCommand('copy'));
+          document.body.removeChild(ta);
+          return ok;
+        } catch (e) {
+          return false;
+        }
+      };
       try {
-        var text = box.innerText;
-        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).catch(function () {});
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(function () { feedback(true); }, function () { feedback(legacy()); });
+          return;
+        }
       } catch (e) {}
+      feedback(legacy());
     });
-    var tg = btn('收起', function () {
-      open = !open;
+    btn('清缓存重试', function () {
+      location.href = location.pathname + '?nosw&v=' + Date.now() + (D.diag ? '&diag' : '') + location.hash;
+    });
+    var setOpen = function (next) {
+      open = !!next;
       body.style.display = open ? '' : 'none';
       box.style.background = open ? 'rgba(4,6,12,.9)' : 'transparent';
       box.style.bottom = open ? '0' : 'auto';
@@ -323,7 +367,11 @@
       tg.textContent = open ? '收起' : '展开';
       tg.setAttribute('aria-expanded', String(open));
       if (open) tick();
+    };
+    var tg = btn('收起', function () {
+      setOpen(!open);
     });
+    D.openDiag = function () { setOpen(true); };
     tg.setAttribute('aria-expanded', 'true');
     tg.setAttribute('aria-controls', 'glt-diag-body');
     box.appendChild(bar);
@@ -386,12 +434,50 @@
       return /error|rejection|load|fail/.test(e.kind);
     });
     var rows = [
+      ['build', pick(b, 'build') + ' · SW ' + pick(b, 'service worker')],
       ['Chromium', pick(b, 'Chromium') + (pick(b, 'shell') !== '?' ? ' · ' + pick(b, 'shell') : '')],
       ['GPU', pick(g, 'UNMASKED_RENDERER')],
-      ['WebGL2', pick(g, 'WebGL2')],
+      ['WebGL2', 'hp ' + pick(g, 'WebGL2 (high-perf)') + ' · def ' + pick(g, 'WebGL2 (default)')],
       ['reached', last ? last + ' (' + marks[last] + ' ms)' : '✗ nothing (the modules did not run)'],
       ['errors', errs.length ? '✗ ' + errs.length + ' · first: ' + errs[0].text.split('\n')[0].slice(0, 220) : '✓ none'],
     ];
+    return rows;
+  }
+  var cacheNote = '…';
+  function probeCaches() {
+    try {
+      if (window.caches && caches.keys) {
+        caches.keys().then(function (ks) {
+          cacheNote = ks.length ? ks.join(', ') : '(empty)';
+          soon();
+        }, function () {
+          cacheNote = '(denied)';
+        });
+      } else {
+        cacheNote = '(no CacheStorage)';
+      }
+    } catch (e) {
+      cacheNote = 'threw: ' + e;
+    }
+  }
+  function netInfo() {
+    var rows = [['caches', cacheNote]];
+    try {
+      if (window.performance && performance.getEntriesByType) {
+        var list = performance.getEntriesByType('resource') || [];
+        var js = list.filter(function (r) { return /\.(js|mjs)(\?|$)/.test(r.name); });
+        var slow = js.slice().sort(function (a, b) { return (b.duration || 0) - (a.duration || 0); }).slice(0, 5);
+        rows.push(['resources', list.length + ' total · ' + js.length + ' js']);
+        if (slow.length) {
+          rows.push(['slowest js', slow.map(function (r) {
+            var name = String(r.name).split('/').pop().split('?')[0];
+            return name + ' ' + Math.round(r.duration || 0) + ' ms' + (r.transferSize ? ' (' + Math.round(r.transferSize / 1024) + ' KB)' : '');
+          })]);
+        }
+      }
+    } catch (e) {
+      rows.push(['resources', 'probe threw: ' + e]);
+    }
     return rows;
   }
   var COLORS = { error: '#ff8a70', rejection: '#ff8a70', load: '#ff8a70', fail: '#ff8a70', warn: '#ffd27a', mark: '#8fd6a0' };
@@ -410,11 +496,12 @@
         bi = [['browser probe', 'threw: ' + e]];
       }
       staticRows = { browser: bi, gl: gi };
+      probeCaches();
     }
     var ev = D.events || [];
     var html;
     try {
-      html = table('摘要', summary(ev)) + table('启动', sceneInfo()) + table('浏览器', staticRows.browser) + table('WebGL', staticRows.gl);
+      html = table('摘要', summary(ev)) + table('启动', sceneInfo()) + table('网络与缓存', netInfo()) + table('浏览器', staticRows.browser) + table('WebGL', staticRows.gl);
     } catch (e) {
       html = '<div style="color:#ff9c7a">readout failed: ' + esc(String(e)) + '</div>';
     }
