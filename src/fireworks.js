@@ -83,25 +83,7 @@ function textTone(colA, colB, warm) {
   return [hot.map((v) => v / hm), e.map((v) => (v / el) * gl * 1.1)];
 }
 
-// Random shells (a tap on the sky, the far-off ambient ones): every type, never the same look twice
-// in a row (see _randomType).
-const TYPE_WEIGHTS = [
-  ['peony', 1.1],
-  ['chrysanthemum', 1.0],
-  ['willow', 0.8],
-  ['ring', 0.7],
-  ['crossette', 0.6],
-  ['strobe', 0.6],
-  ['brocade', 0.8],
-  ['palm', 0.6],
-  ['crackle', 0.4],
-  ['saturn', 0.8],
-  ['senrin', 0.7],
-  ['multibreak', 0.7],
-  ['horsetail', 0.6],
-  ['jellyfish', 0.7],
-];
-// shapes that read alike from afar: a random pick avoids the previous shell's group
+// shapes that read alike from afar: a shell avoids the previous one's group (_typeDeck)
 const LOOK = { peony: 0, saturn: 1, ring: 1, chrysanthemum: 2, brocade: 3, willow: 3, horsetail: 4, palm: 5, crossette: 6, multibreak: 6, senrin: 7, crackle: 7, strobe: 8, jellyfish: 9 };
 // gilded defaults for fireworkTone (themes.js)
 const TONE = {
@@ -162,12 +144,17 @@ const SHOW = [
 const SHOW_FILL = [];
 const FILL_SCALE = 1.2; // all fill shells at once: bigger means more stars, not bigger sparks
 {
-  const one = (t, type, u, v, d, s, c) => SHOW_FILL.push([t, type, u, v, d, s * FILL_SCALE, c]);
+  let group = 0; // the shells of one salvo or chain share a number, and their kind
+  const one = (t, type, u, v, d, s, c, g) => SHOW_FILL.push([t, type, u, v, d, s * FILL_SCALE, c, g]);
   const pair = (t, type, u, v, d, s, c) => {
-    one(t, type, -u, v, d, s, c);
-    one(t + 0.05, type, u, v, d, s, c);
+    group++;
+    one(t, type, -u, v, d, s, c, group);
+    one(t + 0.05, type, u, v, d, s, c, group);
   };
-  const chain = (t, type, pts, d, s, cols, step = 0.16) => pts.forEach(([u, v], i) => one(t + i * step, type, u, v, d, s, cols[i % cols.length]));
+  const chain = (t, type, pts, d, s, cols, step = 0.16) => {
+    group++;
+    pts.forEach(([u, v], i) => one(t + i * step, type, u, v, d, s, cols[i % cols.length], group));
+  };
   // opening, the pegasus crossing the upper sky
   one(0.1, 'peony', 0.8, 0.14, 18, 0.62, 1);
   one(0.3, 'ring', -0.82, 0.2, 20, 0.6, 2);
@@ -317,7 +304,6 @@ export class Fireworks {
     this.palette = GILDED_PALETTE.map((c) => c.slice());
     this.tone = { ...TONE };
     this.textColors = [TEXT_GOLD, TEXT_WHITE];
-    this._lastLook = -1;
 
     this.geometry = this._makePool();
 
@@ -434,6 +420,8 @@ export class Fireworks {
       this.tone = { ...TONE, ...(t?.fireworkTone || {}) };
       const tc = t?.textColors;
       this.textColors = tc?.length >= 2 ? [tc[0].slice(), tc[1].slice()] : [TEXT_GOLD, TEXT_WHITE];
+      this._vivid = !!t?.vivid;
+      this._bag = [];
       this._textWarm = !t || t.id === 'gilded';
       this._applyTextColors();
     }
@@ -764,12 +752,21 @@ export class Fireworks {
     }
     this.stopShow();
     const t0 = this.now;
+    // The script sets when, where and how big; the kinds are dealt anew for every show, so no two
+    // shows are alike. The jellyfish (it needs its place), the crackling finale and salvos and
+    // chains (one kind together) keep to the script's grouping.
+    const main = this._typeDeck(FIREWORK_TYPES.filter((t) => t !== 'jellyfish'));
+    const fill = this._typeDeck(FIREWORK_TYPES.filter((t) => t !== 'jellyfish' && t !== 'crackle'));
+    const kind = (it, deal) => (it[1] === 'jellyfish' || it[1].includes('+') ? it[1] : deal());
     for (const it of SHOW) {
-      this._enqueue({ at: t0 + it[0], show: true, kind: 'shell', type: it[1], u: it[2], v: it[3], d: it[4], scale: it[5], color: it[6] });
+      this._enqueue({ at: t0 + it[0], show: true, kind: 'shell', type: kind(it, main), u: it[2], v: it[3], d: it[4], scale: it[5], color: it[6] });
     }
     let n = 0;
+    const groups = new Map();
     for (const it of SHOW_FILL) {
-      this._enqueue({ at: t0 + it[0], show: true, fill: true, n: n++, kind: 'shell', type: it[1], u: it[2], v: it[3], d: it[4], scale: it[5], color: it[6] });
+      const g = it[7] ?? it;
+      if (!groups.has(g)) groups.set(g, kind(it, fill));
+      this._enqueue({ at: t0 + it[0], show: true, fill: true, n: n++, kind: 'shell', type: groups.get(g), u: it[2], v: it[3], d: it[4], scale: it[5], color: it[6] });
     }
     const text = opts.text || SHOW_TEXT;
     this._enqueue({ at: t0 + SHOW_TEXT_AT, show: true, kind: 'text', text, textOptions: opts.textOptions });
@@ -1173,7 +1170,35 @@ export class Fireworks {
     return null;
   }
 
+  // A many-coloured theme (themes.js vivid): the hues dealt like cards, so none comes round again
+  // before the others have had their turn (silver, the last, is left to the strobes and partners).
+  _dealHue(not) {
+    if (!this._bag.length) {
+      this._bag = this.palette.slice(0, 6);
+      for (let i = this._bag.length - 1; i > 0; i--) {
+        const j = Math.floor(this._rand() * (i + 1));
+        [this._bag[i], this._bag[j]] = [this._bag[j], this._bag[i]];
+      }
+    }
+    const i = this._bag.findIndex((c) => c !== not && c !== this._lastHue);
+    const c = this._bag.splice(Math.max(0, i), 1)[0];
+    this._lastHue = c;
+    return c;
+  }
+
+  // the shells with a look of their own (willow, brocade, palm, jellyfish) take the shell's hues too
+  _varyTone([a, b]) {
+    const w = this.tone.white;
+    const mix = (c, d, k) => c.map((v, i) => v + (d[i] - v) * k);
+    Object.assign(this.tone, {
+      willowHead: mix(a, w, 0.25), willowTrail: a, brocadeHead: mix(b, w, 0.35), brocadeTrail: a,
+      palmHead: mix(b, w, 0.2), palmTrail: a, jellyBell: mix(b, w, 0.25), jellyTrail: a,
+      residue: mix(a, w, 0.15), accent: b,
+    });
+  }
+
   _pickColor(not) {
+    if (this._vivid) return this._dealHue(not);
     const p = this.palette;
     let total = 0;
     for (let i = 0; i < p.length; i++) if (p[i] !== not) total += i < 4 ? 1 : 0.45;
@@ -1200,20 +1225,28 @@ export class Fireworks {
     return [main, this._pickColor(main)];
   }
 
-  // A random shell type by TYPE_WEIGHTS, never of the same look as the previous random one.
+  // A random shell type, dealt like cards: every type has its turn before one comes round again,
+  // and never one of the same look as the shell before it.
   _randomType() {
-    let total = 0;
-    for (const [name, w] of TYPE_WEIGHTS) if (LOOK[name] !== this._lastLook) total += w;
-    let x = this._rand() * total;
-    let t = TYPE_WEIGHTS[0][0];
-    for (const [name, w] of TYPE_WEIGHTS) {
-      if (LOOK[name] === this._lastLook) continue;
-      t = name;
-      x -= w;
-      if (x <= 0) break;
-    }
-    this._lastLook = LOOK[t];
-    return t;
+    return (this._types ||= this._typeDeck(FIREWORK_TYPES))();
+  }
+
+  _typeDeck(types) {
+    let deck = [];
+    let last = -1;
+    return () => {
+      if (!deck.length) {
+        deck = types.slice();
+        for (let i = deck.length - 1; i > 0; i--) {
+          const j = Math.floor(this._rand() * (i + 1));
+          [deck[i], deck[j]] = [deck[j], deck[i]];
+        }
+      }
+      const i = deck.findIndex((t) => LOOK[t] !== last);
+      const t = deck.splice(Math.max(0, i), 1)[0];
+      last = LOOK[t];
+      return t;
+    };
   }
 
   _parseType(type) {
@@ -1428,7 +1461,10 @@ export class Fireworks {
 
   _burstAt(pos, type, o) {
     const t0 = this.now + o.delay;
-    const c = this._ctx(pos, t0, o.scale, this._colors(o.colors), o.gain, o.crackle, o.inherit);
+    // vivid: every shell its own hues, the script's too
+    const cols = this._colors(this._vivid && !o.explicit ? undefined : o.colors);
+    if (this._vivid) this._varyTone(cols);
+    const c = this._ctx(pos, t0, o.scale, cols, o.gain, o.crackle, o.inherit);
     c.explicit = !!(o.colors && o.colors.length);
     let life;
     switch (type) {
@@ -1573,7 +1609,7 @@ export class Fireworks {
       speed: 0,
       head: col,
       headGain: 1,
-      residue: isCool(col) ? SILVER_DUST : this.tone.residue,
+      residue: isCool(col) && !this._vivid ? SILVER_DUST : this.tone.residue,
       life: [2.2 * Math.pow(c.scale, 0.25), 2.6 * Math.pow(c.scale, 0.25)],
       sparks: 14,
       period: 0.8,

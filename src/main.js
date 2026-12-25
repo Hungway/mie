@@ -1,5 +1,5 @@
 import { Experience } from './experience.js';
-import { THEMES, THEME_ORDER, QUALITY } from './themes.js';
+import { THEMES, THEME_ORDER } from './themes.js';
 import { Sound, TRACKS } from './audio.js';
 import { loadMoreFonts, fontReady, registerWorker, slowLine } from './load.js';
 
@@ -108,11 +108,11 @@ if (!slowLine()) loadMoreFonts();
 fontReady('400 16px "LXGW WenKai"', card.to + card.lines.join(''));
 
 // ---------- scene and sound: the tree starts growing at load ----------
-const qualityId = (id) => (QUALITY[id]?.id === id ? id : null);
+// (the picture quality is always automatic; a level chosen in the settings of old is forgotten)
+store.set('glt.quality', null);
 const exp = new Experience($('scene'), {
   gate: false,
   theme: store.get('glt.theme'),
-  quality: qualityId(store.get('glt.quality')) ?? undefined,
 });
 exp.on('introstart', () => mark('intro'));
 exp.on('reveal', () => mark('title'));
@@ -599,13 +599,12 @@ let music = null; // the music popover, once music-ui.js has loaded
 const panelOpen = () => !panel.classList.contains('hidden');
 const musicOpen = () => !!music?.isOpen;
 
-// Reflect what is open: the settings button, the faded letter, the live 画质 readout.
+// Reflect what is open: the settings button, the faded letter.
 // (music-ui.js keeps the music button's own state.)
 function syncOpen() {
   const p = panelOpen();
   btnSettings.setAttribute('aria-expanded', String(p));
   body.classList.toggle('panel-open', p || musicOpen());
-  watchStats(p);
 }
 // Open the panel, the music popover, or neither (null).
 function openOnly(which) {
@@ -707,77 +706,6 @@ for (const id of THEME_ORDER) {
   themesBox.appendChild(b);
 }
 markTheme();
-
-// 画质: 自动 lets the scene decide; the readout under the chips shows what it is drawing.
-const qualityBox = $('quality');
-const readout = $('quality-info');
-for (const q of [{ id: 'auto', label: '自动' }, ...Object.values(QUALITY)]) {
-  const b = document.createElement('button');
-  b.type = 'button';
-  b.className = 'chip';
-  b.dataset.q = q.id;
-  b.textContent = q.label;
-  b.addEventListener('click', () => chooseQuality(q.id));
-  qualityBox.appendChild(b);
-}
-const drawnQuality = () => exp.stats?.().quality ?? exp.quality?.id;
-function markQuality() {
-  const chosen = qualityId(store.get('glt.quality')) ?? 'auto';
-  const drawn = drawnQuality();
-  for (const b of qualityBox.children) {
-    const on = b.dataset.q === chosen;
-    b.classList.toggle('active', on);
-    b.setAttribute('aria-pressed', String(on));
-    b.classList.toggle('current', chosen === 'auto' && b.dataset.q === drawn);
-  }
-}
-function chooseQuality(id) {
-  store.set('glt.quality', id === 'auto' ? null : id);
-  // a scene that can't switch live picks the saved choice up when the page loads again
-  if (!exp.setQuality) {
-    location.reload();
-    return;
-  }
-  exp.setQuality(id);
-  markQuality();
-  showStats();
-}
-let note = null; // { text, until }: a short message shown in place of the readout
-function showStats() {
-  const now = performance.now();
-  if (note) {
-    note.until ||= now + 4000;
-    if (now < note.until) {
-      readout.textContent = note.text;
-      readout.classList.add('note');
-      return;
-    }
-    note = null;
-  }
-  readout.classList.remove('note');
-  const s = exp.stats?.() ?? { particles: exp.particleCount };
-  const bits = [];
-  if (s.particles) bits.push(`约 ${(s.particles / 1e4).toFixed(1)} 万光点`);
-  if (s.fps) bits.push(`${Math.round(s.fps)} 帧`);
-  readout.textContent = bits.join(' · ');
-}
-let statsTimer = 0;
-function watchStats(on) {
-  if (on === Boolean(statsTimer)) return;
-  clearInterval(statsTimer);
-  statsTimer = on ? setInterval(showStats, 1000) : 0;
-  if (on) {
-    markQuality();
-    showStats();
-  }
-}
-exp.on('qualitychange', ({ id, auto } = {}) => {
-  markQuality();
-  if (!auto || !QUALITY[id]) return;
-  // seen now if the panel is open, else the next time it opens
-  note = { text: `已自动调到 ${QUALITY[id].label}`, until: 0 };
-  if (panelOpen()) showStats();
-});
 
 function setScatter(on) {
   const b = $('btn-scatter');
@@ -966,8 +894,8 @@ for (const [key, , id] of PARTS) {
     saveCard();
   });
 }
-// 人影: the two under the tree (figures.js, loaded the first time they are shown). Off until turned
-// on in the settings, and the choice is remembered; ?figures (?figures=0) shows (hides) them for
+// 人影: the two under the tree (figures.js, loaded the first time they are shown). On until turned
+// off in the settings, and the choice is remembered; ?figures (?figures=0) shows (hides) them for
 // this visit.
 const tgFigures = $('tg-figures');
 const figuresLink = params.has('figures') ? !/^(0|off|false|no)$/i.test(params.get('figures')) : null;
@@ -989,11 +917,20 @@ const showFigures = (on) => {
       .catch((err) => console.warn('figures unavailable:', err.message));
   }
 };
-showFigures(figuresLink ?? store.get('glt.figures') === '1');
+// they play with sparklers and firecrackers: a soft sizzle, a string going off at their side
+exp.on('play', ({ kind, at, seconds }) => {
+  const cracker = kind === 'cracker';
+  const [name, len, gain] = cracker ? ['firecracker-string', 3.4, 0.3] : ['firework-strobe', 3, 0.07];
+  for (let t = 0; t < seconds; t += len) {
+    sound.play(name, { delay: at + t, gain: gain * (showing ? SHOW_FX : 1), pan: -0.35, duration: Math.min(len + 0.2, seconds - t + 0.3), fade: 0.4, rate: cracker ? 1 : 1.15 });
+  }
+});
+// (a new key: under the old one, from when they were off at first, a '0' was no real choice)
+showFigures(figuresLink ?? store.get('glt.people') !== '0');
 tgFigures.addEventListener('click', () => {
   foldOnPhone();
   showFigures(!figuresWanted);
-  store.set('glt.figures', figuresWanted ? '1' : '0');
+  store.set('glt.people', figuresWanted ? '1' : '0');
 });
 // 星名: names of the stars and constellations on the sky (starnames.js), on by default (owner, round 7)
 const tgStars = $('tg-stars');

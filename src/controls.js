@@ -8,12 +8,10 @@
 // One rule for up and down everywhere, as when grabbing the sky: the finger (or mouse) moving
 // down lifts the view (more sky), moving up lowers it (more ground, down to looking from above).
 //
-// Most drags mean "turn the tree", so looking up takes a clear intent. Each drag first travels
-// LOCK_PX and is then locked: mostly sideways (anything flatter than about 56°) only turns the
-// tree; only an upright drag moves the pitch. The pitch stops at the knee (the lowest camera),
-// and an upright drag must keep pulling down past it for LOOK_PULL of the screen height, against
-// a slight give, before the gaze starts to lift; let go earlier and it springs back. Inertia and
-// pinching never lift the gaze.
+// Each drag first travels LOCK_PX and is then judged: a flat one (flatter than about 35°) only
+// turns the tree, any other moves the view freely, up and down as well as sideways. Pulled down
+// past the knee (the lowest camera) the gaze lifts straight away into the stars, without a stop.
+// Pinching never lifts the gaze, and inertia does not carry it past the knee.
 //
 // Once looking up, a new drag grabs the sky: the stars follow the finger both ways at once (finger
 // down lifts the gaze further, finger up brings it back down to the tree, sideways turns the sky
@@ -37,10 +35,8 @@ const PITCH_MIN = PITCH_KNEE - 1.3; // gaze lifted by about 1.15 rad (66°) at t
 const PITCH_HOME = 0.15;
 const LOOK_RETURN_AFTER = 8;
 const LOCK_PX = 12; // travel before a drag is judged sideways or upright
-const LOCK_SURE_PX = 48; // until then a drag judged upright may still turn out sideways
-const UPRIGHT = 1.5; // |dy| > UPRIGHT * |dx| locks a drag as upright (about 56° or steeper)
-const LOOK_PULL = 0.28; // push past the knee, as a share of the screen height, to start looking up
-const GIVE = 0.05; // how far (radians) the pitch yields past the knee while pushing
+const LOCK_SURE_PX = 100; // until then a drag judged free may still turn out flat
+const UPRIGHT = 0.7; // |dy| > UPRIGHT * |dx|: the drag moves up and down too (about 35° or steeper)
 const GRAB = 1.0; // grabbing the sky: radians of gaze per screen height of drag (about 1.4x the view)
 const SKY_KEEP = [0.06, 0.36]; // gaze lift (radians) below which the sky's zoom is let go, fully at the low end
 const WHEEL_GAP = 300; // ms between wheel events that still count as one gesture (same target)
@@ -68,7 +64,7 @@ export class Orbit {
     this.zoomStart = 1;
     this.taps = new Map(); // pointer id -> { x, y, t, far } for the tap test
     this.lookMode = false; // the gaze may go below the knee (looking up at the sky)
-    this.drag = null; // the current one-finger drag: { sx, sy, lock: 'h' | 'v' | null, pull, mayLook, grab }
+    this.drag = null; // the current one-finger drag: { sx, sy, lock: 'h' | 'v' | 'grab' | null, mayLook, grab }
     this.skyZoom = 1; // tan(fov / 2) against the normal view's (looking up only)
     this.skyZoomRange = [0.3, 1.9];
     this.skyZoomable = false; // set by the page: looking up and no tree in the picture
@@ -90,7 +86,7 @@ export class Orbit {
       this.pointers.set(e.pointerId, { x, y });
       this.taps.set(e.pointerId, { x, y, t: performance.now(), far: false });
       if (this.pointers.size === 1) {
-        this.drag = { sx: x, sy: y, lock: null, pull: 0, mayLook: true, grab: this.lookMode };
+        this.drag = { sx: x, sy: y, lock: null, mayLook: true, grab: this.lookMode };
         this.vAz = 0;
         this.vEl = 0;
       } else {
@@ -119,7 +115,7 @@ export class Orbit {
         return;
       }
       // the finger left over from a pinch starts a fresh drag that may not lift the gaze
-      const g = (this.drag ||= { sx: x - dx, sy: y - dy, lock: null, pull: 0, mayLook: false, grab: this.lookMode });
+      const g = (this.drag ||= { sx: x - dx, sy: y - dy, lock: null, mayLook: false, grab: this.lookMode });
       this.idle = 0;
       let mx = dx;
       let my = dy;
@@ -142,8 +138,8 @@ export class Orbit {
         mx = tx;
         my = ty;
         g.lock = Math.abs(ty) > UPRIGHT * Math.abs(tx) ? 'v' : 'h';
-      } else if (g.lock === 'v' && g.pull === 0 && travel < LOCK_SURE_PX && Math.abs(ty) < Math.abs(tx)) {
-        // a shaky start misjudged as upright: still early, so turn it into a sideways drag
+      } else if (g.lock === 'v' && travel < LOCK_SURE_PX && Math.abs(ty) < 0.5 * UPRIGHT * Math.abs(tx)) {
+        // a shaky start misjudged as free: still early, so turn it into a sideways drag
         g.lock = 'h';
         mx = tx;
       }
@@ -154,7 +150,8 @@ export class Orbit {
         this.azimuth += this.vAz;
         return;
       }
-      this.vAz = 0;
+      this.vAz = -mx * k * 3.2;
+      this.azimuth += this.vAz;
       // finger down lifts the view (the pitch goes down), as when grabbing the sky
       this.vEl = -my * k * 1.6;
       this._dragPitch(g, my, this.vEl);
@@ -193,35 +190,20 @@ export class Orbit {
     el.addEventListener('touchmove', (e) => e.cancelable && e.preventDefault(), { passive: false });
   }
 
-  // An upright drag moves the pitch by d. Outside look mode the pitch stops at the knee; pulling
-  // on past it (finger moving down) builds `pull`, shown as a slight give, until it is long enough
-  // to switch look mode on.
+  // A drag moves the pitch by d; past the knee it goes on into looking up, and from there on the
+  // drag grabs the sky. (The finger left over from a pinch stops at the knee.)
   _dragPitch(g, dyPx, d) {
-    if (this.lookMode) {
-      this.pitch = clamp(this.pitch + d, PITCH_MIN, PITCH_MAX);
-      if (this.pitch >= PITCH_KNEE) this.lookMode = false;
+    if (!g.mayLook || d >= 0 || this.pitch + d >= PITCH_KNEE) {
+      this.pitch = clamp(this.pitch + d, Math.min(this.pitch, PITCH_KNEE), PITCH_MAX);
       return;
     }
-    if (g.pull === 0) {
-      if (d >= 0 || this.pitch + d >= PITCH_KNEE) {
-        this.pitch = clamp(this.pitch + d, PITCH_KNEE, PITCH_MAX);
-        return;
-      }
-      // reaching the knee: only the rest of this move pushes past it
-      dyPx *= 1 - Math.max(0, this.pitch - PITCH_KNEE) / -d;
-    }
-    g.pull = Math.max(0, g.pull + dyPx);
-    this.vEl = 0;
-    const need = LOOK_PULL * Math.max(1, this._viewH());
-    if (g.mayLook && g.pull >= need) {
-      // the pitch already sits at the end of the give; the gaze lifts from here on
-      this.lookMode = true;
-      g.pull = 0;
-      g.grab = true;
-      g.lock = 'grab';
-      return;
-    }
-    this.pitch = PITCH_KNEE - GIVE * (1 - Math.exp(-g.pull / (need * 0.5)));
+    // only the rest of this move goes past the knee
+    dyPx *= 1 - Math.max(0, this.pitch - PITCH_KNEE) / -d;
+    this.pitch = Math.min(this.pitch, PITCH_KNEE);
+    this.lookMode = true;
+    g.grab = true;
+    g.lock = 'grab';
+    this._grabSky(0, dyPx);
   }
 
   // A drag that grabs the sky (look mode): the stars under the finger move with it. Sideways, the
@@ -279,8 +261,6 @@ export class Orbit {
         this.lookMode = false;
         this.vEl = 0;
       }
-      // a push that fell short of looking up springs back to the knee
-      if (!this.lookMode && this.pitch < PITCH_KNEE) this.pitch += (PITCH_KNEE - this.pitch) * (1 - Math.exp(-dt * 9));
       const damp = Math.exp(-dt * 3.5);
       this.vAz *= damp;
       this.vEl *= damp;
@@ -336,7 +316,6 @@ export class Orbit {
       this.vEl = 0;
     }
     this.lookMode = false;
-    if (this.drag) this.drag.pull = 0;
   }
 
   apply(camera, target) {

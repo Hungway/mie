@@ -323,10 +323,9 @@ body.music-pending #btn-music { animation: music-call 2.8s ease-in-out infinite;
 }
 .panel-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .panel-label { font-size: 13px; color: var(--ui-soft); }
-/* 配色 and 画质 line their controls up on one edge */
-.panel-row > .panel-label { flex: none; width: 34px; }
-.themes { display: flex; gap: 10px; padding: 0 2px; }
-.theme-name { margin-left: 2px; font-size: 12px; letter-spacing: 0.08em; color: var(--ui-faint); }
+.panel-row.even > .chip { flex: 1 1 auto; }
+.themes { display: flex; justify-content: space-between; padding: 0 2px; }
+.theme-name { font-size: 12px; letter-spacing: 0.08em; color: var(--ui-faint); }
 /* The gradient comes in as --sw. It used to be set with the inline background shorthand,
    which put background-clip back to border-box: the gradient tile was sized to the padding
    box and repeated under the transparent border, and iOS Safari drew that as a lighter square
@@ -366,35 +365,6 @@ body.music-pending #btn-music { animation: music-call 2.8s ease-in-out infinite;
 .chip:active { border-color: var(--ui-line-strong); }
 .chip.active { background: var(--ui-fill); border-color: var(--ui-line-strong); }
 .chip:focus-visible, .toggle:focus-visible { outline: 2px solid var(--ui-soft); outline-offset: 2px; }
-
-/* 画质: 自动 流畅 标准 精细, and a live readout under them */
-.quality-row { align-items: flex-start; }
-.quality-row > .panel-label { line-height: 30px; }
-.quality { display: grid; gap: 5px; }
-.chips { display: flex; gap: 6px; }
-.chips .chip { position: relative; height: 30px; padding: 0 11px; border-radius: 15px; }
-/* under 自动, a small light marks the level being drawn */
-.chip.current::after {
-  content: '';
-  position: absolute;
-  top: 6px;
-  right: 7px;
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: var(--ui);
-  box-shadow: 0 0 5px var(--ui);
-}
-.readout {
-  min-height: 16px;
-  padding-left: 2px;
-  font-size: 11.5px;
-  line-height: 16px;
-  letter-spacing: 0.04em;
-  color: var(--ui-faint);
-  font-variant-numeric: tabular-nums;
-}
-.readout.note { color: var(--ui); }
 
 .credit { margin: 0; font-size: 11px; color: var(--ui-soft); }
 

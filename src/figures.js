@@ -19,6 +19,11 @@
 // frames of figures-act.js instead: she crouches and pats it, he turns to her, and they take each
 // other's hand again as it leaps away.
 //
+// By themselves they play (figures-play.js), once the frames for it are drawn: sparklers after the
+// intro and after every show (he lights hers from his, then they hold them up hand in hand), a
+// string of firecrackers through the countdown of every show; a tap on them starts the one or the
+// other in turn. exp emits 'play' { kind, seconds } for the sound (main.js).
+//
 // One quad and one small ground shadow; a 1024-wide atlas uploaded once. His head and neck turn in
 // the shader, and his chest goes from one shape to the other there too, through two distance
 // fields (figures-art.js), so the texture is never redrawn.
@@ -29,6 +34,9 @@ import { buildAtlas, LAYER_ORDER, poseAt, SDF_R } from './figures-art.js';
 import { Book, BOOK_R, crouchAt, FRAME_COUNT, frameAt } from './figures-act.js';
 import { buildSolid } from './figures-solid.js';
 import { ACT, patAt } from './figures-time.js';
+import { CRACKER, crackerFrames, PLAY_BOX, PLAY_DRAWS, PLAY_PX, pole, SPARKLER, sparklerFrames, sparklers, STRING } from './figures-play.js';
+import { PlayFx } from './figures-play-fx.js';
+import { THEMES } from './themes.js';
 import { clamp, smoothstep, easeInOutCubic } from './util.js';
 
 const N = LAYER_ORDER.length;
@@ -101,6 +109,7 @@ uniform vec4 u_bookB; // the next one's
 uniform vec4 u_bookSa; // and which channel it is in
 uniform vec4 u_bookSb;
 uniform float u_bookK;
+uniform vec3 u_lamp[2]; // a sparkler's or the firecrackers' light on them: x, y (cm), strength
 varying vec2 vFig;
 ${GRAIN}
 float act(vec2 p, float fw) {
@@ -149,7 +158,9 @@ void main() {
   float rim = clamp((here - up) + u_side.x * (here - lf) + u_side.y * (here - rt), 0.0, 1.0);
   // her arm held out slopes gently: its underside would catch a broken line of dots
   if (u_bookOn > 0.5) rim *= smoothstep(0.22, 0.5, rim);
-  vec3 col = u_dark + u_rim * (rim * u_rimK) + u_gold * (0.6 * pow(1.0 - risen, 2.5));
+  float near = 0.0;
+  for (int i = 0; i < 2; i++) near += u_lamp[i].z * exp(-length(vFig - u_lamp[i].xy) / 42.0);
+  vec3 col = u_dark + vec3(0.030, 0.017, 0.007) * near + vec3(1.5, 0.85, 0.35) * (rim * near) + u_rim * (rim * u_rimK) + u_gold * (0.6 * pow(1.0 - risen, 2.5));
   gl_FragColor = vec4(col * a, a);
 }
 `;
@@ -254,7 +265,9 @@ export class Figures {
       u_bookSa: { value: new THREE.Vector4() },
       u_bookSb: { value: new THREE.Vector4() },
       u_bookK: { value: 0 },
+      u_lamp: { value: [new THREE.Vector3(), new THREE.Vector3()] },
     };
+    this._above = 0; // the camera, over the standard view (radians)
     this.actT = null; // where they are in the goat's visit (show seconds), null: not in it
     this.material = new THREE.ShaderMaterial({
       uniforms: this.u,
@@ -308,6 +321,14 @@ export class Figures {
     this.mesh.visible = this.shadow.visible = this.solid.visible = false; // until shown (setOn)
     this._build();
     exp.scene.add(this.mesh, this.shadow, this.solid);
+    // at play: { kind, t, .. }, null at rest
+    this.play = null;
+    this.fx = {};
+    // waiting for its moment: 'sparkler' | 'cracker'; ?play=.. (tests) asks for one at once
+    this._wish = exp.params?.get('play') || 'sparkler';
+    this._wishIn = 1.5; // seconds of peace before the sparklers come out
+    this._next = 'sparkler'; // what a tap starts
+    this._staged = false;
   }
 
   setOn(on, now = false) {
@@ -352,37 +373,54 @@ export class Figures {
       u.u_cell.value[i].set(...L.cell);
     });
     // the quad: the whole drawing, every pose included
-    const act = Book.box;
-    const bx0 = Math.min(A.bounds[0], act[0]);
-    const by0 = Math.min(A.bounds[1], act[1]);
-    const bx1 = Math.max(A.bounds[2], act[2]);
-    const by1 = Math.max(A.bounds[3], act[3]);
+    const boxes = [A.bounds, Book.box, PLAY_BOX];
+    const [bx0, by0] = [0, 1].map((i) => Math.min(...boxes.map((x) => x[i])));
+    const [bx1, by1] = [2, 3].map((i) => Math.max(...boxes.map((x) => x[i])));
     this.mesh.geometry.setAttribute('position', new THREE.Float32BufferAttribute([bx0, by0, 0, bx1, by0, 0, bx1, by1, 0, bx0, by0, 0, bx1, by1, 0, bx0, by1, 0], 3));
     // the shadow: from behind their heels to well in front of them, on the ground
-    const sx0 = bx0 - 20;
-    const sx1 = bx1 + 20;
+    const sx0 = Math.min(A.bounds[0], Book.box[0]) - 20;
+    const sx1 = Math.max(A.bounds[2], Book.box[2]) + 20;
     this.shadow.geometry.setAttribute('position', new THREE.Float32BufferAttribute([sx0, -90, 0, sx1, -90, 0, sx1, 16, 0, sx0, -90, 0, sx1, 16, 0, sx0, 16, 0], 3));
     this.shadowU.u_feet.value.set(A.feet[0][0], A.feet[0][1], A.feet[1][0], A.feet[1][1]);
   }
 
-  // The frames of the goat's visit, one at a time between other work; a show that starts before
-  // they are done has _tick finish them.
+  // The frames of the goat's visit and then those of their play, one at a time between other work; a
+  // show that starts before the goat's are done has _act finish them.
   _fillBook() {
-    if (!this.book || this.u.u_book.value) return;
-    this.book.step();
-    if (this.book.ready) this._bookDone();
-    else setTimeout(() => this._fillBook(), 50);
+    if (!this.book) return;
+    const B = this.book.tex ? (this.playBook ||= new Book(PLAY_DRAWS, PLAY_BOX, PLAY_PX)) : this.book;
+    if (B.tex) return;
+    B.step();
+    if (B.ready) this._bookDone(B);
+    if (!this.playBook?.tex) setTimeout(() => this._fillBook(), 50);
+    else this._warm = ['sparkler', 'cracker'];
   }
 
-  _bookDone() {
-    const B = this.book;
+  _bookDone(B) {
     const tex = new THREE.DataTexture(B.data, B.W, B.H, THREE.RGBAFormat, THREE.UnsignedByteType);
     tex.minFilter = tex.magFilter = THREE.LinearFilter;
     tex.generateMipmaps = false;
     tex.colorSpace = THREE.NoColorSpace;
     tex.needsUpdate = true;
-    this.u.u_book.value = tex;
-    this.u.u_bookBox.value.set(B.box[0], B.box[1], B.box[2] - B.box[0], B.box[3] - B.box[1]);
+    B.tex = tex;
+    // on the graphics card before it is first wanted
+    this._upload = tex;
+  }
+
+  // draw them from a book: frame i, k of the way to frame j
+  _open(B, i, j, k) {
+    const u = this.u;
+    const put = (n, cell, sel) => {
+      const c = n >> 2;
+      cell.set(((c % B.cols) * B.w) / B.W, (Math.floor(c / B.cols) * B.h) / B.H, B.w / B.W, B.h / B.H);
+      sel.set(0, 0, 0, 0).setComponent(n & 3, 1);
+    };
+    u.u_book.value = B.tex;
+    u.u_bookBox.value.set(B.box[0], B.box[1], B.box[2] - B.box[0], B.box[3] - B.box[1]);
+    put(i, u.u_bookA.value, u.u_bookSa.value);
+    put(j, u.u_bookB.value, u.u_bookSb.value);
+    u.u_bookK.value = k;
+    u.u_bookOn.value = 1;
   }
 
   // Where they are in the goat's visit: with the show's clock; should the show end early, they
@@ -390,7 +428,7 @@ export class Figures {
   _act(dt) {
     const A = this.exp.animals;
     const ts = A && A.petting && A.t0 !== null ? this.exp.time - A.t0 : null;
-    if (ts !== null && this.u.u_book.value === null && ts > 0.5 && (this._rush = ((this._rush || 0) + 1) % 3) === 0) this._fillBook();
+    if (ts !== null && !this.book?.tex && ts > 0.5 && (this._rush = ((this._rush || 0) + 1) % 3) === 0) this._fillBook();
     let t = this.actT;
     if (ts !== null && (t === null || ts > t - 0.3)) t = ts >= ACT.from && ts < ACT.to ? ts : null;
     else if (t !== null) {
@@ -400,24 +438,158 @@ export class Figures {
     }
     this.actT = t;
     const u = this.u;
-    const on = t !== null && !!u.u_book.value;
+    const on = t !== null && !!this.book?.tex;
     u.u_bookOn.value = on ? 1 : 0;
     const feet = this.atlas.feet;
     const q = on ? crouchAt(t) : 0;
     this.shadowU.u_feet.value.set(feet[0][0], feet[0][1], feet[1][0] - 16 * q, feet[1][1] + 6 * q);
     if (!on) return;
-    const B = this.book;
     const f = frameAt(t);
     const i = Math.min(FRAME_COUNT - 1, Math.floor(f));
-    const j = Math.min(FRAME_COUNT - 1, i + 1);
-    const put = (n, cell, sel) => {
-      const c = n >> 2;
-      cell.set(((c % B.cols) * B.w) / B.W, (Math.floor(c / B.cols) * B.h) / B.H, B.w / B.W, B.h / B.H);
-      sel.set(0, 0, 0, 0).setComponent(n & 3, 1);
-    };
-    put(i, u.u_bookA.value, u.u_bookSa.value);
-    put(j, u.u_bookB.value, u.u_bookSb.value);
-    u.u_bookK.value = f - i;
+    this._open(this.book, i, Math.min(FRAME_COUNT - 1, i + 1), f - i);
+  }
+
+  // A tap at a screen point (normalized device coordinates): on the two, it sets them playing
+  // (true), unless they are busy.
+  tapped(ndc) {
+    if (!this.on || !this.playBook?.tex || this.play || this.actT !== null || this.showK > 0 || this._above > SOLID[1]) return false;
+    const p = new THREE.Vector3(ndc.x, ndc.y, 0.5).unproject(this.exp.camera);
+    const o = this.exp.camera.position.clone();
+    this.mesh.worldToLocal(p);
+    this.mesh.worldToLocal(o);
+    const k = o.z / (o.z - p.z);
+    const x = o.x + (p.x - o.x) * k;
+    const y = o.y + (p.y - o.y) * k;
+    // generous: a fingertip is wider than they are on a phone
+    if (!(k > 0 && x > -72 && x < 66 && y > -12 && y < 190)) return false;
+    this._start(this._next);
+    this._wish = null;
+    return true;
+  }
+
+  _fx(kind) {
+    const fx = (this.fx[kind] ||= new PlayFx(kind));
+    if (!fx.group.parent) this.mesh.add(fx.group);
+    return fx;
+  }
+
+  // Drawn once with nothing lit in a quiet moment, so that the graphics card has its programs ready
+  // and the first play starts without a hitch.
+  _warmUp() {
+    if (this._warmed && this._warmed !== this.fxNow) this._warmed.group.visible = false;
+    this._warmed = null;
+    if (!this._warm?.length || this.play || this.fxNow || this.exp._stage) return;
+    this._warmed = this._fx(this._warm.shift());
+    this._warmed.start();
+    this._warmed.u.u_gain.value = 0;
+    this._warmed.stick.u_a.value.set(0, 0);
+    if (this._warmed.string) this._warmed.string.material.opacity = 0;
+  }
+
+  _start(kind, show = false) {
+    const fx = this._fx(kind);
+    const tint = THEMES[this.exp.themeId]?.sparks;
+    if (kind === 'sparkler') fx.u.u_tint.value.forEach((v, i) => v.set(...(tint ? tint[i] : [2.7, 1.55, 0.5])));
+    fx.start();
+    // k: the string held out; lit, out: when it burns (its own seconds); left: of the string
+    this.play = { kind, show, t: 0, k: 0, lit: null, out: null, left: 1, stage: 0 };
+    this._next = kind === 'sparkler' ? 'cracker' : 'sparkler';
+    this.fxT = 0;
+    this.fxNow = fx;
+    if (kind === 'sparkler') this.exp._emit('play', { kind, at: 0.9, seconds: SPARKLER.out - 1.2 });
+  }
+
+  // What they do by themselves, and where they are in it.
+  _playing(dt, solid) {
+    const exp = this.exp;
+    const ready = !!this.playBook?.tex;
+    const stage = !!exp._stage;
+    if (stage && !this._staged) this._wish = 'cracker';
+    if (!stage && this._staged) [this._wish, this._wishIn] = ['sparkler', 1];
+    this._staged = stage;
+    if (!exp._introDone && this.play) this.play = null; // the intro again: they are drawn anew
+    const busy = stage || exp.fireworks?.showPlaying || this.showK > 0 || this.actT !== null;
+    const count = exp.fireworks?.countdownTime ?? -1;
+    const begun = !!exp.fireworks?.showPlaying;
+    if (ready && this._wish && exp._introDone && this.actT === null && !this.play) {
+      if (this._wish === 'cracker') {
+        // only while there is time for it before the numerals are over
+        if (stage && !begun && count < 1.2) this._start('cracker', true);
+        if (this.play || begun || !stage) this._wish = null;
+      } else if (busy || solid > 0 || exp.scatter > 0.3) this._wishIn = Math.max(this._wishIn, 1);
+      else if ((this._wishIn -= dt) <= 0) {
+        this._start(this._wish);
+        this._wish = null;
+      }
+    }
+    const P = this.play;
+    if (P && this.actT !== null) this.play = null; // the goat is here
+    else if (P) this[P.kind === 'sparkler' ? '_sparkle' : '_crack'](P, dt, 1 - solid, count, begun);
+    this._afterglow(dt, 1 - solid);
+  }
+
+  _sparkle(P, dt, gain) {
+    const S = SPARKLER;
+    // a show is about to start: they put them away quickly (back to rest the shorter way)
+    if (!this._staged) P.t += dt;
+    else if (P.t < 3) P.t -= dt * 4;
+    else if (P.t < S.part) P.t = S.part;
+    else if (P.t < S.up) P.t += dt * 4;
+    else P.t = Math.max(P.t, S.out - 0.1) + dt * 3;
+    if (P.t < 0 || P.t >= S.end) {
+      this.play = null;
+      this._put(sparklers(P.t < 0 ? 0 : S.end), dt, gain);
+      return;
+    }
+    this._open(this.playBook, ...sparklerFrames(P.t));
+    this._put(sparklers(P.t), dt, gain);
+  }
+
+  _crack(P, dt, gain, count, begun) {
+    P.t += dt;
+    if (P.out === null) P.k = Math.min(1, P.k + dt / CRACKER.up);
+    // lit under 三 of the countdown and gone just after its last burst, or as soon as it is out
+    if (P.lit === null && P.k >= 0.92 && (!P.show || count > 0.9 || P.t > 3)) {
+      P.lit = P.t;
+      P.burn = P.show ? clamp(3.3 - Math.max(count, 0.9), 1.6, 2.6) : CRACKER.burn;
+      this.exp._emit('play', { kind: 'cracker', at: 0, seconds: P.burn });
+    }
+    if (P.lit !== null && P.out === null) {
+      P.left = Math.max(0, 1 - (P.t - P.lit) / P.burn);
+      if (P.left <= 0) P.out = P.t;
+    }
+    if (P.out !== null && P.t > P.out + 0.25) P.k -= dt / CRACKER.down;
+    if (P.k <= 0 && P.out !== null) {
+      this.play = null;
+      P.k = 0;
+    } else this._open(this.playBook, ...crackerFrames(P.k, P.out !== null && (begun || this.showK > 0.5)));
+    const s = pole(P.k, begun);
+    const [x, y] = s.to;
+    s.at = [x, Math.max(3, y - STRING * P.left)];
+    s.g = P.lit !== null && P.out === null ? 1 : 0;
+    this._put([s], dt, gain);
+    this.fxNow.hang(x, y, P.left, s.a * gain);
+  }
+
+  _put(S, dt, gain) {
+    this.fxNow.step(dt, S, gain);
+    this._held = S;
+    const flick = 0.85 + 0.15 * Math.sin(this.exp.time * 37) * Math.sin(this.exp.time * 23);
+    this.u.u_lamp.value.forEach((l, i) => (S[i] ? l.set(...(S[i].at || S[i].to), S[i].g * flick * gain * (S.length === 1 ? 1.6 : 1)) : l.set(0, 0, 0)));
+    this.fxT = 0;
+  }
+
+  // the last sparks and the red paper go on falling when they are done
+  _afterglow(dt, gain) {
+    if (this.play || !this.fxNow) return;
+    this.fxT += dt;
+    for (const s of this._held) s.a = s.g = 0;
+    this.fxNow.step(dt, this._held, gain);
+    this.u.u_lamp.value.forEach((l) => (l.z = 0));
+    if (this.fxT > 2.6) {
+      this.fxNow.group.visible = false;
+      this.fxNow = null;
+    }
   }
 
   // the solid ones, made in a spare moment after the first showing (or as soon as they are needed)
@@ -467,7 +639,7 @@ export class Figures {
     const az = o.azimuth;
     const sa = Math.sin(az);
     const ca = Math.cos(az);
-    const above = Math.max(0, o.elevation - exp._homeEl);
+    const above = (this._above = Math.max(0, o.elevation - exp._homeEl));
     const r = place.r + STEP_OUT[view] * above;
     const x = sa * r + ca * side;
     const z = ca * r - sa * side;
@@ -509,6 +681,13 @@ export class Figures {
     });
 
     this._act(dt);
+    this._warmUp();
+    this._playing(dt, solid);
+    if (this.fxNow) this.fxNow.u.u_cmPx.value = (2 * exp.camera.position.distanceTo(this.mesh.position)) / (exp.camera.projectionMatrix.elements[5] * renderer.domElement.height * s);
+    if (this._upload) {
+      renderer.initTexture(this._upload);
+      this._upload = null;
+    }
 
     // light: the rim dims with the tree for the countdown, softens while the tree is scattered; it
     // takes the theme's gold. In the intro they are drawn with the tree, from the ground up.
@@ -535,7 +714,8 @@ export class Figures {
     this.material.dispose();
     this.shadow.material.dispose();
     this.u.u_atlas.value?.dispose();
-    this.u.u_book.value?.dispose();
-    this.book = null;
+    this.book?.tex?.dispose();
+    this.playBook?.tex?.dispose();
+    this.book = this.playBook = null;
   }
 }

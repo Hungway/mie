@@ -1,5 +1,17 @@
 {
  "now": [
+  "animals-5D6IHLPP.js",
+  "chunk-EYEFUPDJ.js",
+  "chunk-GRKWXWK7.js",
+  "chunk-HW6MKEC7.js",
+  "chunk-SNFFOUNI.js",
+  "chunk-VMHGX5HB.js",
+  "figures-XOPBWMJA.js",
+  "fireworks-IWGH44MD.js",
+  "main-4JJLNDY3.js",
+  "music-ui-RVLQZZWB.js"
+ ],
+ "before": [
   "animals-FGB5GBRW.js",
   "chunk-EYEFUPDJ.js",
   "chunk-M2JVRXDR.js",
@@ -10,17 +22,5 @@
   "fireworks-V42FFEEU.js",
   "main-XOMGXDJM.js",
   "music-ui-RVLQZZWB.js"
- ],
- "before": [
-  "animals-FGB5GBRW.js",
-  "chunk-6YBCNQ3K.js",
-  "chunk-M2JVRXDR.js",
-  "chunk-SNFFOUNI.js",
-  "chunk-VMHGX5HB.js",
-  "chunk-VQJOZDFH.js",
-  "figures-ATDEOXQ4.js",
-  "fireworks-V42FFEEU.js",
-  "main-FZEOK2PI.js",
-  "music-ui-NNZZK4KP.js"
  ]
 }

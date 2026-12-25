@@ -67,6 +67,18 @@ uniform vec4 u_pulse; // xyz origin, w age (seconds, <0 = off)
 attribute vec4 aA; // kind, role, gain, phase
 attribute vec4 aB; // size, path, speed, tint
 
+// a many-coloured theme (themes.js hues): the colour of a light by its place t (turns), six hues
+// round a ring, one flowing into the next; u_multi 0 leaves a theme's own colours alone
+uniform vec3 u_hues[6];
+uniform float u_multi;
+uniform vec2 u_hueMix; // white mixed in, gain
+vec3 hueAt(float t) {
+  float x = fract(t) * 6.0;
+  int i = int(min(floor(x), 5.0));
+  int j = i > 4 ? 0 : i + 1;
+  float f = fract(x);
+  return mix(u_hues[i], u_hues[j], f * f * (3.0 - 2.0 * f));
+}
 varying vec3 vColor;
 varying float vKind;
 varying float vPx;
@@ -165,6 +177,11 @@ void main() {
   vec3 base = u_pal[int(aA.y + 0.5)];
   float l = dot(base, vec3(0.3333));
   vec3 col = mix(base, vec3(l * 1.25 + 0.35), tint);
+  if (u_multi > 0.001 && kind < 3.5) {
+    float at = atan(position.x, position.z) / 6.28318 + length(position.xz) * 0.06 + phase * 0.10;
+    vec3 h = hueAt(kind < 0.5 ? at : phase);
+    col = mix(col, mix(h, vec3(dot(h, vec3(0.3333)) * 1.3), 0.12 + 0.5 * tint) * (0.55 + 0.45 * l), u_multi * 0.6);
+  }
   if (kind > 5.5 && kind < 6.5) col = mix(u_lanTop[0], vec3(2.6, 1.9, 1.0), 0.35);
   float haze = sky ? 1.0 : mix(1.1, 0.68, clamp((depth - 10.0) / 30.0, 0.0, 1.0));
   vColor = col * gain * vis * fade * haze * (1.0 + boost);
@@ -218,6 +235,18 @@ attribute vec4 aB; // size, path, speed, tint
 attribute vec3 aLa; // lantern light, colour groups 0-2
 attribute vec3 aLb; // lantern light, colour groups 3-5
 
+// a many-coloured theme (themes.js hues): the colour of a light by its place t (turns), six hues
+// round a ring, one flowing into the next; u_multi 0 leaves a theme's own colours alone
+uniform vec3 u_hues[6];
+uniform float u_multi;
+uniform vec2 u_hueMix; // white mixed in, gain
+vec3 hueAt(float t) {
+  float x = fract(t) * 6.0;
+  int i = int(min(floor(x), 5.0));
+  int j = i > 4 ? 0 : i + 1;
+  float f = fract(x);
+  return mix(u_hues[i], u_hues[j], f * f * (3.0 - 2.0 * f));
+}
 varying vec3 vColor;
 varying float vPx;
 ${COMMON}
@@ -290,6 +319,14 @@ void main() {
 
   vec3 base = u_pal[int(aA.y + 0.5)];
   vec3 col = mix(base, vec3(dot(base, vec3(0.3333)) * 1.2 + 0.25), aB.w);
+  if (u_multi > 0.001) {
+    // the crown in drifts of colour; the wood keeps its gold, with a little of the colour near it
+    float at = atan(position.x, position.z) / 6.28318 * 2.0 + position.y * 0.035 + 0.09 * sin(position.x * 1.5 + position.y * 2.1) * sin(position.z * 1.7 + 0.8) + (phase - 0.5) * 0.17;
+    vec3 h = hueAt(at);
+    float lite = aA.y > 2.5 && aA.y < 3.5 ? u_hueMix.x : 0.0;
+    h = mix(h, vec3(dot(h, vec3(0.3333)) * 1.45), lite + 0.2 * aB.w) * u_hueMix.y;
+    col = mix(col, h, u_multi * (kind > 6.5 && kind < 7.5 ? 1.0 : kind > 7.5 ? 0.35 : 0.12));
+  }
   vec3 lan = aLa.x * u_lanTop[0] + aLa.y * u_lanTop[1] + aLa.z * u_lanTop[2]
            + aLb.x * u_lanTop[3] + aLb.y * u_lanTop[4] + aLb.z * u_lanTop[5];
   col += min(lan, vec3(4.0)) * u_lanLight * smoothstep(0.0, 1.0, u_ignite) * (1.0 - u_scatter);

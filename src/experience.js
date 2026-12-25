@@ -223,6 +223,7 @@ export class Experience {
       lanBot: vecs(t.lanBot),
       flake: new THREE.Vector3(...t.flake),
       lanLight: t.lanLight,
+      multi: t.hues ? 1 : 0,
     };
     this.u = {
       u_time: { value: 0 },
@@ -242,6 +243,9 @@ export class Experience {
       u_lanBot: { value: this.lanBot },
       u_lanLight: { value: t.lanLight },
       u_flake: { value: this.flake },
+      u_hues: { value: vecs(t.hues || t.palette) },
+      u_hueMix: { value: new THREE.Vector2(...(t.hueMix || [0.1, 1.4])) },
+      u_multi: { value: t.hues ? 1 : 0 }, // how much of the many colours (themes with hues)
       u_pulse: { value: this.pulse },
       u_glyphs: { value: null },
       u_note: { value: null }, // the personal lantern's inscription (red: ink, green: heart)
@@ -771,6 +775,11 @@ export class Experience {
     t.lanBot.forEach((c, i) => this.targets.lanBot[i].set(...c));
     this.targets.flake.set(...t.flake);
     this.targets.lanLight = t.lanLight;
+    this.targets.multi = t.hues ? 1 : 0;
+    if (t.hues) {
+      t.hues.forEach((c, i) => this.u.u_hues.value[i].set(...c));
+      this.u.u_hueMix.value.set(...t.hueMix);
+    }
     this.fireworks?.setPalette(t.fireworks);
     for (const k of Object.keys(this.skyTargets)) {
       const key = k.replace('u_', '');
@@ -902,6 +911,11 @@ export class Experience {
     const ndc = new THREE.Vector2((x / w) * 2 - 1, -(y / h) * 2 + 1);
     const ray = new THREE.Raycaster();
     ray.setFromCamera(ndc, this.camera);
+    // on the two under the tree: they play (figures.js)
+    if (this.figures?.tapped(ndc)) {
+      this._emit('tap', { x, y, ndc, onFigures: true });
+      return;
+    }
     const onTree = this._hitsTree(ray.ray);
     const p = new THREE.Vector3();
     if (onTree) {
@@ -1010,6 +1024,7 @@ export class Experience {
     this.lanBot.forEach((v, i) => v.lerp(tg.lanBot[i], k));
     this.flake.lerp(tg.flake, k);
     u.u_lanLight.value += (tg.lanLight - u.u_lanLight.value) * k;
+    u.u_multi.value += (tg.multi - u.u_multi.value) * k;
     for (const key of Object.keys(this.skyTargets)) this.skyUniforms[key].value.lerp(this.skyTargets[key], k);
     u.u_wind.value = 0.5 + 0.5 * Math.sin(this.time * 0.13) * Math.sin(this.time * 0.07);
     if (this.pulse.w >= 0) {

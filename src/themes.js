@@ -6,6 +6,10 @@
 //   3 leafLite  foliage highlight
 //   4 glint     silver sparkles (银花)
 //   5 tassel    lantern tassels
+// Two themes have a crown of many colours:
+//   hues     six colours round a ring, in drifts over the crown and the floor (shaders.js hueAt)
+//   hueMix   how much white is mixed in, and the gain
+//   vivid    every firework shell deals itself new hues from `fireworks`
 // lanTop / lanBot: silk colour at the top and bottom of each lantern colour group
 //   0 橘 orange, 1 藕粉 pink, 2 黄绿 lime, 3 米白 cream, 4 月白 blue, 5 琥珀 amber
 // (other themes reuse the six groups with their own colours).
@@ -337,9 +341,190 @@ export const THEMES = {
       [2.15, 1.75, 2.55],
     ],
   },
+  // 层林尽染: a tree in autumn. The wood stays gold; the crown runs from green through amber and
+  // orange to maple red in drifts (hues), the floor is its light on the ground, and the lanterns
+  // are red, persimmon, gold to green, cream, apricot and amber.
+  autumn: {
+    id: 'autumn',
+    name: '层林尽染',
+    vivid: true, // fireworks: every shell deals itself new hues
+    swatch: 'linear-gradient(135deg, #8fae4a 0%, #eab64a 34%, #ee8136 66%, #c8372a 100%)',
+    palette: [
+      [2.0, 1.3, 0.55],
+      [0.8, 0.4, 0.16],
+      [1.8, 0.8, 0.26],
+      [2.0, 1.25, 0.5],
+      [2.2, 2.0, 1.7],
+      [0.9, 0.07, 0.045],
+    ],
+    // out and back, so the ring has no seam: green, amber, orange, maple red, orange, amber
+    hues: [
+      [0.5, 1.12, 0.1],
+      [2.0, 1.08, 0.1],
+      [2.3, 0.6, 0.05],
+      [2.2, 0.14, 0.05],
+      [2.3, 0.42, 0.04],
+      [2.1, 0.88, 0.07],
+    ],
+    hueMix: [0.05, 1.45],
+    lanTop: [
+      [2.1, 0.4, 0.18],
+      [2.1, 0.86, 0.36],
+      [2.0, 1.6, 0.4],
+      [2.05, 1.88, 1.5],
+      [2.05, 1.66, 1.12],
+      [2.05, 1.3, 0.34],
+    ],
+    lanBot: [
+      [1.8, 0.22, 0.1],
+      [1.9, 0.56, 0.18],
+      [0.85, 1.45, 0.38],
+      [1.85, 1.56, 1.18],
+      [1.9, 1.3, 0.72],
+      [1.85, 0.95, 0.2],
+    ],
+    lanLight: 0.14,
+    flake: [1.9, 0.95, 0.35],
+    skyTop: [0.0014, 0.0016, 0.0046],
+    skyHorizon: [0.0044, 0.0042, 0.0098],
+    horizonGlow: [0.0095, 0.0045, 0.0028],
+    band: [0.0068, 0.0058, 0.0115],
+    ui: '#f6c99a',
+    uiTone: {
+      bright: '#fde6cd',
+      line: [245, 196, 148],
+      glow: [255, 150, 84],
+      text: '#f6e7d8',
+      title: ['#ffeec4', '#f8b566', '#dd5b34'],
+      titleGlow: [255, 140, 80],
+    },
+    // the colours of the leaves: maple red, amber, orange, green first, then tangerine, yellow and
+    // a warm white
+    fireworks: [
+      [2.6, 0.34, 0.14],
+      [2.5, 1.5, 0.28],
+      [2.6, 0.82, 0.14],
+      [1.12, 1.95, 0.08],
+      [2.6, 1.12, 0.4],
+      [2.3, 1.95, 0.42],
+      [2.4, 2.1, 1.6],
+    ],
+    fireworkTone: {
+      willowHead: [2.5, 1.5, 0.4],
+      willowTrail: [2.3, 1.0, 0.24],
+      brocadeHead: [2.6, 0.8, 0.3],
+      brocadeTrail: [2.4, 1.3, 0.32],
+      palmHead: [1.0, 2.1, 0.4],
+      palmTrail: [2.3, 1.2, 0.3],
+      residue: [2.3, 1.3, 0.4],
+      rocketHead: [2.4, 1.75, 1.0],
+      rocketDust: [2.2, 1.2, 0.4],
+      strobe: [2.4, 2.05, 1.45],
+      white: [2.4, 2.1, 1.6],
+      jellyBell: [2.5, 1.5, 0.5],
+      jellyTrail: [2.6, 0.6, 0.2],
+      gold: [2.45, 1.5, 0.4],
+      accent: [2.45, 1.4, 0.4],
+      goldShare: 0.12,
+    },
+    textColors: [
+      [2.6, 0.9, 0.34],
+      [2.5, 1.7, 0.6],
+    ],
+  },
+  // 五彩缤纷: the wood stays gold; the crown and the floor run through six colours (hues), the
+  // lanterns are vermilion, peach pink, gold to green, cream, lake blue and wisteria.
+  florid: {
+    id: 'florid',
+    name: '五彩缤纷',
+    vivid: true, // fireworks: every shell deals itself new hues
+    swatch: 'conic-gradient(from 210deg, #f4798f, #f7a35c, #f5d36b, #7fd6a2, #74b8f2, #b596f0, #f4798f)',
+    palette: [
+      [2.0, 1.32, 0.62],
+      [0.8, 0.4, 0.2],
+      [1.7, 0.9, 0.8],
+      [2.0, 1.55, 1.3],
+      [2.2, 2.2, 2.4],
+      [0.95, 0.07, 0.05],
+    ],
+    // round the ring: rose, coral, gold, jade, azure, wisteria
+    hues: [
+      [2.05, 0.52, 0.86],
+      [2.1, 0.8, 0.36],
+      [1.9, 1.36, 0.38],
+      [0.5, 1.62, 0.82],
+      [0.42, 1.12, 2.2],
+      [1.25, 0.66, 2.2],
+    ],
+    hueMix: [0.16, 1.32],
+    sparks: [[2.6, 0.7, 1.1], [0.7, 1.5, 2.8]], // the sparklers of 人影: his, hers
+    lanTop: [
+      [2.1, 0.36, 0.2],
+      [2.0, 0.66, 0.98],
+      [2.05, 1.55, 0.36],
+      [2.05, 1.85, 1.5],
+      [0.5, 1.25, 2.2],
+      [1.4, 0.78, 2.15],
+    ],
+    lanBot: [
+      [1.8, 0.2, 0.12],
+      [1.8, 0.44, 0.8],
+      [0.4, 1.6, 0.6],
+      [1.9, 1.5, 1.15],
+      [0.3, 0.95, 2.05],
+      [1.1, 0.52, 1.95],
+    ],
+    lanLight: 0.26,
+    flake: [1.9, 1.3, 0.9],
+    skyTop: [0.0014, 0.0014, 0.0054],
+    skyHorizon: [0.0042, 0.0038, 0.0118],
+    horizonGlow: [0.0085, 0.0038, 0.0072],
+    band: [0.0076, 0.0058, 0.0138],
+    ui: '#f9d3bd',
+    uiTone: {
+      bright: '#ffeade',
+      line: [248, 200, 178],
+      glow: [255, 150, 140],
+      text: '#f8e9e1',
+      title: ['#ffeec2', '#ffb488', '#f0709c'],
+      titleGlow: [255, 140, 130],
+    },
+    // vermilion, gold, green, blue first, then violet, magenta and silver
+    fireworks: [
+      [2.6, 0.42, 0.3],
+      [2.5, 1.65, 0.42],
+      [0.45, 2.4, 0.85],
+      [0.4, 1.2, 2.6],
+      [1.55, 0.6, 2.6],
+      [2.55, 0.55, 1.6],
+      [2.1, 2.2, 2.45],
+    ],
+    fireworkTone: {
+      willowHead: [2.4, 1.6, 0.6],
+      willowTrail: [2.2, 1.15, 0.34],
+      brocadeHead: [2.6, 0.7, 0.5],
+      brocadeTrail: [2.4, 1.5, 0.5],
+      palmHead: [0.8, 2.5, 1.1],
+      palmTrail: [2.2, 1.6, 0.5],
+      residue: [2.3, 1.7, 0.9],
+      rocketHead: [2.4, 1.75, 1.0],
+      rocketDust: [2.2, 1.3, 0.5],
+      strobe: [2.1, 2.2, 2.45],
+      white: [2.4, 2.3, 2.15],
+      jellyBell: [0.7, 1.9, 2.5],
+      jellyTrail: [1.75, 0.8, 2.5],
+      gold: [2.45, 1.6, 0.5],
+      accent: [2.45, 1.6, 0.5],
+      goldShare: 0.12,
+    },
+    textColors: [
+      [2.6, 0.72, 0.5],
+      [2.5, 1.75, 0.7],
+    ],
+  },
 };
 
-export const THEME_ORDER = ['gilded', 'rouge', 'celadon', 'violet'];
+export const THEME_ORDER = ['gilded', 'rouge', 'celadon', 'violet', 'autumn', 'florid'];
 
 export const QUALITY = {
   low: { id: 'low', label: '流畅', density: 0.55, maxDpr: 1.0, sizeBoost: 1.25 },
