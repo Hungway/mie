@@ -37,6 +37,12 @@ const GOAT_STOP_T = 1.35; // seconds of slowing down
 const LEAP_AT = 0.85; // after the text burst
 const LEAP_T = 0.95;
 const DISSOLVE_T = 1.5;
+// The goat comes in from the right and stops right of the trunk, so it never walks across the two
+// standing left of it (人影, figures.js). With them shown it is smaller (GOAT_SMALL): on the ground
+// it stands (to the horn tips) about 0.58 of his height. Set for each show as it starts (_plan; the
+// corner buttons, 人影 among the settings, are away until the show is over), so it never changes
+// size in view. On the text it stands about a glyph tall either way (_landing).
+const GOAT_SMALL = 0.31;
 const STEP = 1 / 90; // stardust emission step
 const TARGET = new THREE.Vector3(0, 4.8, 0); // orbit target (the tree)
 const TREE_TOP = new THREE.Vector3(0, 10, 0);
@@ -1145,6 +1151,9 @@ export class Animals {
     this._setColors(exp.themeId, 1);
     this.horse = new Animal(buildHorse(density, 11), shared, this.colors.horse, [-1.7, 2.6]);
     this.goat = new Animal(buildGoat(density, 23), shared, this.colors.goat, [-0.56, 1.35]);
+    // facing left (in from the right) it is drawn mirrored, so its near side stays the side towards
+    // the camera
+    this.goat.mirror = true;
     this.dust = new Dust(Math.round(9000 * Math.max(0.6, density)), { ...shared, u_dcol: { value: this.colors.dust } });
     this._dustRate = clamp(density, 0.55, 1);
     this.object = new THREE.Group();
@@ -1288,7 +1297,7 @@ export class Animals {
     // the horse stands about twice as tall as the goat does on the glyphs (a horse is much the
     // bigger animal), and still fits on the screen whole as it passes
     const hsc = portrait ? Math.min(visW * 0.255, visH * 0.12) : Math.min(visW * 0.125, visH * 0.172);
-    const gsc = (portrait ? Math.min(visW * 0.3, visH * 0.2) : Math.min(visW * 0.19, visH * 0.25)) * 0.68;
+    const gsc = (portrait ? Math.min(visW * 0.3, visH * 0.2) : Math.min(visW * 0.19, visH * 0.25)) * 0.68 * (exp.figures?.on ? GOAT_SMALL : 1);
     // predicted text (fireworks.js _textCentre / text()), replaced by the real one at the burst
     const top = TREE_TOP.clone().project(cam).y;
     const tv = top < 0.62 ? Math.min(top + 0.18, 0.76) : 0.55;
@@ -1326,8 +1335,8 @@ export class Animals {
       horseA: hit(-1, portrait ? 0.3 : 0.15).addScaledVector(right, -1.05 * hsc),
       horseB: hit(1, portrait ? 0.46 : 0.28).addScaledVector(right, 1.8 * hsc),
       horseArc: visH * 0.04,
-      goatX0: -half - 0.95 * gsc,
-      goatX1: half * (portrait ? -0.42 : -0.36),
+      goatX0: half + 0.95 * gsc,
+      goatX1: half * (portrait ? 0.42 : 0.36),
     };
     const p = this.plan;
     // The pegasus keeps the same screen time on every display: its flight speed follows the width
@@ -1367,6 +1376,7 @@ export class Animals {
   _place(A, pos, X, sc) {
     const Y = this._w.set(0, 1, 0);
     const Z = this._q.crossVectors(X, Y).normalize();
+    if (A.mirror) Z.negate();
     A.M.set(X.x * sc, Y.x * sc, Z.x * sc, pos.x, X.y * sc, Y.y * sc, Z.y * sc, pos.y, X.z * sc, Y.z * sc, Z.z * sc, pos.z, 0, 0, 0, 1);
     for (const o of [A.points, A.shadow]) {
       o.matrix.copy(A.M);
@@ -1556,7 +1566,7 @@ export class Animals {
     const T = this._textInfo();
     const tb = T.burst;
     const n = Math.max(1, Math.round(T.width / (T.height * 1.07)));
-    const ci = n >= 2 ? 1 : 0;
+    const ci = n >= 2 ? n - 2 : 0; // the glyph one in from the right, its side
     const ux = -T.width / 2 + (T.width * (ci + 0.5)) / n;
     const fall = tb + TEXT_FLY + TEXT_HOLD + 0.11 + 0.22 * ((ux / (T.width / 2) + 1) / 2);
     return { T, tb, ux, leap: tb + LEAP_AT, land: tb + LEAP_AT + LEAP_T, fall };
@@ -1611,7 +1621,7 @@ export class Animals {
     const w = this._goatWalk(ts);
     pos.copy(p.feet).addScaledVector(p.right, w.x);
     this._follow(pos, pos);
-    this._follow(p.right, X).normalize();
+    this._follow(p.right, X).normalize().negate(); // facing left, the way it walks
     return w;
   }
 
@@ -1640,7 +1650,7 @@ export class Animals {
         this._leapAz = { P0, X0, ...this._landing(G, P0) };
       }
       const { E, sc1 } = this._leapAz;
-      const Xe = G.T.right.clone().setY(0).normalize();
+      const Xe = G.T.right.clone().setY(0).normalize().negate();
       if (onText) {
         pos.copy(E);
         X.copy(Xe);
@@ -1671,7 +1681,7 @@ export class Animals {
     const sw = w.a; // gait strength
     const phi = frac(w.phi);
     const duty = 0.42;
-    const speed = (p.goatV0 / p.gsc) * sw;
+    const speed = (Math.abs(p.goatV0) / p.gsc) * sw;
     // stance hooves stay planted: they travel back exactly as fast as the body goes forward,
     // also while the strides slow down (the stride period grows as the goat stops)
     const sweep = (speed * duty) / Math.max(w.rate, 0.5);

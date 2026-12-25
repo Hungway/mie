@@ -926,6 +926,35 @@ for (const [key, , id] of PARTS) {
     saveCard();
   });
 }
+// 人影: the two under the tree (figures.js, loaded the first time they are shown). Off until turned
+// on in the settings, and the choice is remembered; ?figures (?figures=0) shows (hides) them for
+// this visit.
+const tgFigures = $('tg-figures');
+const figuresLink = params.has('figures') ? !/^(0|off|false|no)$/i.test(params.get('figures')) : null;
+let figures = null;
+let figuresWanted = false;
+let figuresLoading = null;
+const showFigures = (on) => {
+  figuresWanted = on;
+  tgFigures.setAttribute('aria-pressed', String(on));
+  tgFigures.textContent = on ? '显示' : '隐藏';
+  if (figures) figures.setOn(on);
+  else if (on && !figuresLoading) {
+    figuresLoading = import('./figures.js')
+      .then(({ Figures }) => {
+        figures = exp.figures = new Figures(exp);
+        // shown from the start: there from the first frame; turned on later: a short fade in
+        figures.setOn(figuresWanted, exp.introTime < 1);
+      })
+      .catch((err) => console.warn('figures unavailable:', err.message));
+  }
+};
+showFigures(figuresLink ?? store.get('glt.figures') === '1');
+tgFigures.addEventListener('click', () => {
+  foldOnPhone();
+  showFigures(!figuresWanted);
+  store.set('glt.figures', figuresWanted ? '1' : '0');
+});
 // 星名: names of the stars and constellations on the sky (starnames.js), on by default (owner, round 7)
 const tgStars = $('tg-stars');
 const showStars = (on) => {
