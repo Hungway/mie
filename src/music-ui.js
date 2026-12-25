@@ -64,7 +64,10 @@ function initNowPlaying(sound, step) {
     const idx = playing >= 0 && !sound.musicPaused ? playing : sound.track;
     if (idx !== shown && typeof MediaMetadata === 'function') {
       try {
-        ms.metadata = new MediaMetadata({ title: TRACKS[idx].title, artist: '星河灯树', album: '丁未新春', artwork: ARTWORK });
+        // (on a slow line the cover, 130 KB, waits until the music is in)
+        const card = (artwork) => new MediaMetadata({ title: TRACKS[idx].title, artist: '星河灯树', album: '丁未新春', artwork });
+        ms.metadata = card(sound.slow ? [] : ARTWORK);
+        if (sound.slow) sound.lineFree().then(() => shown === idx && (ms.metadata = card(ARTWORK)));
         shown = idx;
       } catch {
         /* no metadata here */

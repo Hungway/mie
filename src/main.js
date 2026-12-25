@@ -1,7 +1,7 @@
 import { Experience } from './experience.js';
 import { THEMES, THEME_ORDER, QUALITY } from './themes.js';
 import { Sound, TRACKS } from './audio.js';
-import { loadMoreFonts, fontReady, registerWorker } from './load.js';
+import { loadMoreFonts, fontReady, registerWorker, slowLine } from './load.js';
 
 // start-up milestones for the watch in index.html (the fallback line and the ?diag readout)
 const mark = (name) => window.__gltDiag?.mark(name);
@@ -104,7 +104,7 @@ function applyTitle() {
 applyTitle();
 applyParts();
 // fonts beyond the intro's own glyphs: start them now that the scripts are in (load.js)
-loadMoreFonts();
+if (!slowLine()) loadMoreFonts();
 fontReady('400 16px "LXGW WenKai"', card.to + card.lines.join(''));
 
 // ---------- scene and sound: the tree starts growing at load ----------
@@ -128,7 +128,7 @@ function firstTrack() {
   return Number.isInteger(saved) && saved >= 0 && saved < n ? saved : 0;
 }
 // Nothing downloads before the first frame: the page's own files come first (a tap loads at once).
-const sound = new Sound('./audio/', { track: firstTrack(), defer: true });
+const sound = new Sound('./audio/', { track: firstTrack(), defer: true, slow: slowLine });
 exp.on('firstframe', () => sound.load());
 setTimeout(() => sound.load(), 6000); // in case the scene never draws
 window.__exp = exp;
@@ -159,6 +159,15 @@ musicPending(true);
 sound.onrunning = startMusicOnce;
 // the other pieces download in the background once the intro is over (audio.js preloadRest)
 exp.on('introdone', () => sound.preloadRest());
+// A slow line: what can wait (the other fonts, the copy for the next visit) waits until the music is in
+// and the fireworks are here; 60 s at most where the music was never turned on.
+const lineFree = slowLine()
+  ? Promise.race([
+      Promise.all([sound.lineFree(), new Promise((go) => exp.on('fireworksready', go))]),
+      new Promise((go) => setTimeout(() => !musicStarted && go(), 60000)),
+    ])
+  : Promise.resolve();
+if (slowLine()) lineFree.then(loadMoreFonts);
 GESTURES.forEach((type) => window.addEventListener(type, unlock, GESTURE_OPTS));
 sound.unlock(false);
 if (sound.running) startMusicOnce();
@@ -229,7 +238,7 @@ exp.on('reveal', () => {
   const k = revealSeq;
   fontReady('600 40px "Noto Serif SC"', $('greeting').textContent).then(() => k === revealSeq && body.classList.add('revealed'));
 });
-registerWorker(new Promise((go) => exp.on('introdone', go))); // service worker for the next visit, after the intro (load.js)
+registerWorker(Promise.all([new Promise((go) => exp.on('introdone', go)), lineFree])); // service worker for the next visit, after the intro (load.js)
 exp.on('introdone', () => {
   typeLetter(exp.frozen);
   exp.fireworks?.setAmbient(true);
@@ -487,11 +496,13 @@ function hoovesForShow() {
   }
 }
 
+let showWanted = false; // the button was tapped before the fireworks had arrived
 exp.on('fireworksready', (fw) => {
   wireFireworkSound(fw);
   fw.bindDimmer(exp.u.u_treeDim); // lights down for the countdown
   if (exp._introDone) fw.setAmbient(true);
-  if (params.has('show')) setTimeout(fireworkShow, 300);
+  if (params.has('show') || showWanted) setTimeout(fireworkShow, 300);
+  showWanted = false;
 });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -514,7 +525,12 @@ async function readyTree(sec = 1) {
 }
 async function fireworkShow() {
   const fw = exp.fireworks;
-  if (!fw || showing) return;
+  if (!fw) {
+    showWanted = true; // it starts as soon as they are here
+    $('btn-fireworks').classList.add('busy');
+    return;
+  }
+  if (showing) return;
   showing = true;
   openOnly(null);
   exp.orbit.resetLook(); // a raised gaze comes straight back to the default view
@@ -804,18 +820,42 @@ function exitFullscreen() {
 function setImmersive(on) {
   body.classList.toggle('immersive', on);
   if (on) openOnly(null);
+  markFull();
 }
-$('btn-full').addEventListener('click', () => {
+// #btn-unfold only brings the buttons back: the page stays fullscreen. There 全屏 reads 退出全屏, and
+// the buttons fold away again by themselves once they have been left alone for a while.
+const btnFull = $('btn-full');
+const FOLD_MS = 8000;
+let wantFull = false; // the visitor asked for 全屏 (横屏 goes fullscreen on its own account)
+let foldTimer = 0;
+const unfoldedFull = () => wantFull && !!fsElement() && !body.classList.contains('immersive');
+function markFull() {
+  btnFull.textContent = unfoldedFull() ? '退出全屏' : '全屏';
+  clearTimeout(foldTimer);
+  if (unfoldedFull()) foldTimer = setTimeout(foldAgain, FOLD_MS);
+}
+function foldAgain() {
+  if (!unfoldedFull()) return;
+  if (panelOpen() || musicOpen() || topRight.contains(document.activeElement?.closest?.(':focus-visible') || null)) markFull();
+  else setImmersive(true);
+}
+window.addEventListener('pointerdown', () => unfoldedFull() && markFull(), { capture: true, passive: true });
+btnFull.addEventListener('click', () => {
+  if (unfoldedFull()) {
+    wantFull = false;
+    exitFullscreen();
+    return;
+  }
+  wantFull = true;
   setImmersive(true);
   enterFullscreen();
 });
-$('btn-unfold').addEventListener('click', () => {
-  setImmersive(false);
-  exitFullscreen();
-});
+$('btn-unfold').addEventListener('click', () => setImmersive(false));
 // leaving fullscreen by Esc or a system gesture brings the buttons back
 const onFsChange = () => {
+  if (!fsElement()) wantFull = false;
   if (!fsElement() && !turn.locked) setImmersive(false);
+  markFull();
   if (!fsElement() && turn.locked) endTurn();
 };
 document.addEventListener('fullscreenchange', onFsChange);
@@ -882,7 +922,7 @@ function endTurn() {
     } catch {
       /* nothing to undo */
     }
-    if (!body.classList.contains('immersive')) exitFullscreen();
+    if (!wantFull) exitFullscreen();
   }
   setFaked(false);
   markTurn();

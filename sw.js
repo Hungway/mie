@@ -9,7 +9,7 @@
 // ('dev'), the worker caches nothing and the browser handles every request itself.
 
 // <stamp>
-const VERSION = '265301a864';
+const VERSION = '73e838654f';
 const SHELL = [
   './',
   './favicon-32.png',
@@ -25,15 +25,15 @@ const SHELL = [
   './fonts/wenkai-first.woff2',
   './fonts/zhimangxing-glyphs.woff2',
   './js/animals-FGB5GBRW.js',
-  './js/chunk-6YBCNQ3K.js',
+  './js/chunk-EYEFUPDJ.js',
   './js/chunk-M2JVRXDR.js',
   './js/chunk-SNFFOUNI.js',
   './js/chunk-VMHGX5HB.js',
   './js/chunk-VQJOZDFH.js',
   './js/figures-ATDEOXQ4.js',
   './js/fireworks-V42FFEEU.js',
-  './js/main-FZEOK2PI.js',
-  './js/music-ui-NNZZK4KP.js',
+  './js/main-XOMGXDJM.js',
+  './js/music-ui-RVLQZZWB.js',
   './manifest.webmanifest',
   './music.css',
   './src/diag.js',
@@ -42,6 +42,10 @@ const SHELL = [
 const EXTRA = [
   './audio/dengshi.m4a',
   './audio/dengshi.mp3',
+  './audio/lite/dengshi.m4a',
+  './audio/lite/theme.m4a',
+  './audio/lite/xueshan.m4a',
+  './audio/lite/yuanye.m4a',
   './audio/sfx/firecracker-string.m4a',
   './audio/sfx/firecracker-string.mp3',
   './audio/sfx/firework-burst-big-2.m4a',

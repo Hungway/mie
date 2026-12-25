@@ -4,6 +4,41 @@
 const params = new URLSearchParams(location.search);
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// Is this a slow line? Measured on the files the page has just loaded (scripts, first fonts): bytes
+// per second from the first request to the last byte, the ones from a cache left out. When there is
+// too little to go by (all of it cached), what was measured in the last hours counts.
+const SLOW = 200 * 1024;
+let slow = null;
+export function slowLine() {
+  if (slow !== null) return slow;
+  if (params.has('slow')) return (slow = true);
+  const KEY = 'glt.slow';
+  let bytes = 0;
+  let from = Infinity;
+  let to = 0;
+  try {
+    for (const r of performance.getEntriesByType('resource')) {
+      if (!(r.transferSize > 1000) || !r.responseEnd || !/\.(js|woff2)(\?|$)/.test(r.name)) continue;
+      bytes += r.transferSize;
+      from = Math.min(from, r.startTime);
+      to = Math.max(to, r.responseEnd);
+    }
+  } catch {
+    /* no timing here: taken for a normal line; audio.js still notices when no music comes */
+  }
+  slow = false;
+  try {
+    if (bytes > 60000) {
+      slow = (bytes / Math.max(1, to - from)) * 1000 < SLOW;
+      if (slow) localStorage.setItem(KEY, String(Date.now()));
+      else localStorage.removeItem(KEY);
+    } else slow = Date.now() - Number(localStorage.getItem(KEY) || 0) < 6 * 3600e3;
+  } catch {
+    /* storage blocked */
+  }
+  return slow;
+}
+
 // fonts.css (in index.html) has only the glyphs of the intro's default texts. The other subsets
 // are declared in fonts-more.css, added here once the scripts are in so the downloads never
 // compete with them. Resolves when that sheet is in (or failed).
@@ -34,7 +69,8 @@ export function fontReady(font, text, ms = 5000) {
     /* fonts API locked down */
   }
   if (!load) return Promise.resolve();
-  const ready = loadMoreFonts()
+  // a slow line: the first fonts have the default texts; the rest comes after the music (main.js)
+  const ready = (slowLine() && !moreFonts ? Promise.resolve() : loadMoreFonts())
     .then(() => document.fonts.load(font, text))
     .catch(() => {});
   return Promise.race([ready, wait(ms)]);
