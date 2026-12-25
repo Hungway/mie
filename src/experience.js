@@ -724,7 +724,11 @@ export class Experience {
 
   _resize() {
     const { w, h } = this.viewSize();
-    const dpr = Math.min(window.devicePixelRatio || 1, this.quality.maxDpr, this._dprCap);
+    let dpr = Math.min(window.devicePixelRatio || 1, this.quality.maxDpr, this._dprCap);
+    // Large high-density screens (laptops, tablets): about 3 MP is as sharp to the eye here, and it
+    // leaves the GPU room for the rest of the system (a full 5 MP kept an M1 above 90%, so a screen
+    // recording stuttered while the page itself still counted 60 fps). ?q= keeps the full size.
+    if (dpr > 1.3 && !this._tierLocked) dpr = Math.min(dpr, Math.max(1.3, Math.sqrt(3.0e6 / (w * h))));
     this._dpr = dpr;
     // On 1x screens (and remote desktops) render at 2x and filter down, so the lights stay sharp.
     // Budget ~6 MP so big 1x monitors get a smaller factor instead of a slideshow.
@@ -972,7 +976,7 @@ export class Experience {
     }
     if (!this._introDone) return null;
     if (this._dpr > 1.01) {
-      this._dprCap = this._dpr > 1.5 ? 1.5 : 1;
+      this._dprCap = this._dpr > 1.6 ? 1.5 : 1;
       this._resize();
       return 'pixel ratio';
     }
