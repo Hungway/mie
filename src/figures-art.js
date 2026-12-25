@@ -5,7 +5,9 @@
 //
 // While the fireworks show plays he tips his head back a little (show), then lowers it (rest); she
 // stands still, looking ahead (owner's choice):
-//   body        everything that stays still
+//   body        everything else that stays still
+//   arms        their outer arms, hanging at their sides: hers clear of the coat, his mostly behind
+//               his back
 //   hisUpper    his jacket from the chest up: his chest lifts a little as he looks up (two shapes,
 //               rest and show, the one becoming the other)
 //   hisNeck     his neck; it bends back a little about its root
@@ -57,8 +59,8 @@ const FEET = [
   [14, 42],
 ];
 // signed distance fields: stored as 0.5 - d / (2 R) in a byte (d in cm, positive outside)
-export const SDF_R = 4;
-export const LAYER_ORDER = ['body', 'hisUpper', 'hisNeck', 'hisHead', 'herUpper', 'herHead'];
+export const SDF_R = 8;
+export const LAYER_ORDER = ['body', 'arms', 'hisUpper', 'hisNeck', 'hisHead', 'herUpper', 'herHead'];
 
 // A head on a neck: the neck turns by n about its root, the head by h more about the base of the
 // skull, which the neck carries along. As one pose about the base of the skull: turn by n + h, then
@@ -80,6 +82,7 @@ function layers() {
   const fixed = (list) => ({ parts: parts(list), pivot: [0, 0], rest: still, show: still });
   return {
     body: fixed(T.body),
+    arms: fixed(T.arms),
     hisUpper: { ...fixed(T.hisUpper), partsShow: parts(T.hisUpperUp) },
     hisNeck: { parts: parts(T.hisNeck), pivot: T.hisNeckPivot, rest: still, show: { a: HIS_LOOK.neck } },
     hisHead: { parts: parts(T.hisHead), pivot: T.hisPivot, rest: still, show: onNeck(T.hisNeckPivot, T.hisPivot, HIS_LOOK.neck, HIS_LOOK.head) },
@@ -114,8 +117,14 @@ function posed(cmds, pivot, P) {
 // all the shapes a layer has
 const shapesOf = (L) => L.parts.concat(L.partsShow || []);
 
+// every shape at rest, as one list of parts per layer (figures-solid.js)
+export const restShapes = () => {
+  const L = layers();
+  return LAYER_ORDER.map((n) => L[n].parts);
+};
+
 // Bounding box [x0, y0, x1, y1] of a list of paths (control points included, so it is generous).
-function bounds(parts, pad = 0) {
+export function bounds(parts, pad = 0) {
   let x0 = Infinity;
   let y0 = Infinity;
   let x1 = -Infinity;
@@ -176,7 +185,7 @@ function edt(g, w, h) {
 
 // Signed distance (pixels, positive outside) from a coverage image (0..1; an edge pixel's coverage
 // places the edge within it).
-function signedDistance(a, w, h) {
+export function signedDistance(a, w, h) {
   const out = new Float64Array(w * h);
   const inn = new Float64Array(w * h);
   for (let i = 0; i < w * h; i++) {
@@ -191,25 +200,24 @@ function signedDistance(a, w, h) {
   return d;
 }
 
-// The coverage of some parts drawn into a w x h image, sx, sy pixels per cm, the box's top left at
+// The coverage of some layers' parts drawn into a w x h image, sx, sy pixels per cm, the box's top left at
 // the image's top left.
-function coverage(parts, box, w, h, sx, sy) {
+export function coverage(layers, box, w, h, sx, sy) {
   const cv = document.createElement('canvas');
   cv.width = w;
   cv.height = h;
-  const ctx = cv.getContext('2d');
+  const ctx = cv.getContext('2d', { willReadFrequently: true });
   ctx.setTransform(sx, 0, 0, -sy, -box[0] * sx, box[3] * sy);
   ctx.fillStyle = '#fff';
-  fill(ctx, parts);
+  for (const parts of layers) fill(ctx, parts);
   const data = ctx.getImageData(0, 0, w, h).data;
   const a = new Float32Array(w * h);
   for (let i = 0; i < w * h; i++) a[i] = data[i * 4 + 3] / 255;
   return a;
 }
 
-// The layers drawn into one atlas (opaque, so no premultiplied edges): a still or turning layer's
-// coverage in the red channel; a layer that becomes another shape has both as signed distance
-// fields, rest in green, show in blue. px: pixels per cm (the hair carries fine detail). Returns
+// The layers drawn into one atlas as signed distance fields (opaque, so no premultiplied edges):
+// rest in green, show in blue (the same where a layer keeps its shape). px: pixels per cm (the hair carries fine detail). Returns
 // { canvas, layers, bounds, feet } with each layer's box (cm), cell (uv in the atlas, v up), pivot,
 // rest, show and morph (two shapes).
 export function buildAtlas(px = 4) {
@@ -219,8 +227,7 @@ export function buildAtlas(px = 4) {
   const W = 1024;
   const cells = LAYER_ORDER.map((name) => {
     const layer = L[name];
-    const two = !!layer.partsShow;
-    const box = bounds(shapesOf(layer), two ? SDF_R : 2);
+    const box = bounds(shapesOf(layer), SDF_R);
     const w = Math.ceil(((box[2] - box[0]) * px) / ALIGN) * ALIGN;
     const h = Math.ceil(((box[3] - box[1]) * px) / ALIGN) * ALIGN;
     return { name, layer, box, w, h };
@@ -248,25 +255,20 @@ export function buildAtlas(px = 4) {
   const ctx = canvas.getContext('2d');
   ctx.fillStyle = '#000';
   ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = '#f00';
   const fields = [];
   const out = cells.map((c) => {
     // the cell's box fills it exactly (stretched a hair to the aligned size)
     const sx = c.w / (c.box[2] - c.box[0]);
     const sy = c.h / (c.box[3] - c.box[1]);
-    if (c.layer.partsShow) {
-      const toByte = 255 / (2 * SDF_R * ((sx + sy) / 2));
-      const enc = (parts) => {
-        const d = signedDistance(coverage(parts, c.box, c.w, c.h, sx, sy), c.w, c.h);
-        const b = new Uint8ClampedArray(d.length);
-        for (let i = 0; i < d.length; i++) b[i] = Math.round(127.5 - d[i] * toByte);
-        return b;
-      };
-      fields.push({ c, g: enc(c.layer.parts), b: enc(c.layer.partsShow) });
-    } else {
-      ctx.setTransform(sx, 0, 0, -sy, c.x - c.box[0] * sx, c.y + c.box[3] * sy);
-      fill(ctx, c.layer.parts);
-    }
+    const toByte = 255 / (2 * SDF_R * ((sx + sy) / 2));
+    const enc = (parts) => {
+      const d = signedDistance(coverage([parts], c.box, c.w, c.h, sx, sy), c.w, c.h);
+      const b = new Uint8ClampedArray(d.length);
+      for (let i = 0; i < d.length; i++) b[i] = Math.round(127.5 - d[i] * toByte);
+      return b;
+    };
+    const g = enc(c.layer.parts);
+    fields.push({ c, g, b: c.layer.partsShow ? enc(c.layer.partsShow) : g });
     return {
       name: c.name,
       box: c.box,
@@ -277,7 +279,6 @@ export function buildAtlas(px = 4) {
       morph: !!c.layer.partsShow,
     };
   });
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
   for (const { c, g, b } of fields) {
     const img = ctx.getImageData(c.x, c.y, c.w, c.h);
     const d = img.data;
@@ -309,7 +310,7 @@ function morphMask(name, layer, m, px) {
     const box = bounds(shapesOf(layer), SDF_R);
     const w = Math.ceil((box[2] - box[0]) * px);
     const h = Math.ceil((box[3] - box[1]) * px);
-    const sd = (parts) => signedDistance(coverage(parts, box, w, h, px, px), w, h);
+    const sd = (parts) => signedDistance(coverage([parts], box, w, h, px, px), w, h);
     f = { box, w, h, rest: sd(layer.parts), show: sd(layer.partsShow) };
     morphCache.set(key, f);
   }

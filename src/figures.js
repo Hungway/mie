@@ -12,8 +12,8 @@
 // them. They stay at every zoom and camera height (owner's choice): pinching in, they grow with the
 // scene and slide down out of the picture. While the fireworks show plays he tips his head back a
 // little to the sky at the right, his chest lifting with it, and lowers it afterwards; she stands
-// still, looking ahead (figures-art.js). Their rim light comes up with the tree's lights in the
-// intro, dims with the tree for the countdown and follows the theme's gold.
+// still, looking ahead (figures-art.js). In the intro they are drawn from the feet up as
+// the tree grows. Their rim light dims with the tree for the countdown and follows the theme's gold.
 //
 // One quad and one small ground shadow; a 1024-wide atlas uploaded once. His head and neck turn in
 // the shader, and his chest goes from one shape to the other there too, through two distance
@@ -22,6 +22,7 @@
 // hidden, while the floor dust in front of their feet still draws over them.
 import * as THREE from '../vendor/three.module.min.js';
 import { buildAtlas, LAYER_ORDER, poseAt, SDF_R } from './figures-art.js';
+import { buildSolid } from './figures-solid.js';
 import { clamp, smoothstep, easeInOutCubic } from './util.js';
 
 const N = LAYER_ORDER.length;
@@ -43,6 +44,15 @@ const DARK = [0.0036, 0.0039, 0.0068]; // linear: a little lighter than the nigh
 const RIM_GAIN = 0.34; // of the theme's gold (themes.js palette[0], HDR)
 const RIM_PX = 1.7; // rim width in screen pixels (at least RIM_MIN_CM)
 const RIM_MIN_CM = 0.7;
+// Looking down from higher than the standard view a flat outline would be a card on edge, so there
+// they are solid (figures-solid.js, the same outlines given their depth): the one dissolves into
+// the other over the first of the way up (SOLID: radians above the standard view). They also stand
+// further out from the trunk by then, clear of the crown (world units per radian).
+const SOLID = [0.02, 0.14];
+const STEP_OUT = { landscape: 0.8, portrait: 2.4 };
+const RISE = [0.04, 0.86]; // of the tree's growth in the intro (u_grow), while they are drawn
+
+const GRAIN = 'float grain(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }';
 
 const VS = /* glsl */ `
 varying vec2 vFig;
@@ -53,10 +63,11 @@ void main() {
 `;
 
 // Coverage of the silhouette at a point (cm): every layer is looked up through its own pose
-// (rotation about its pivot, then a shift), and the layers are joined. A layer that becomes another
-// shape (xf2.z from 0 to 1: how far from rest to show; -1: it does not) mixes its two distance
-// fields and edges the result one screen pixel wide (fw: cm per pixel). The rim is the coverage
-// minus the coverage a little above and to the sides (the light comes from the tree behind them and the lanterns above).
+// (rotation about its pivot, then a shift), and the layers are joined. A layer is two distance
+// fields mixed by xf2.z (0 rest .. 1 show), edged one screen pixel wide (fw: cm per pixel).
+// The rim is the coverage minus the coverage a little above and to the sides (the light comes from
+// the tree behind them and the lanterns above).
+// In the intro they are drawn from the feet up in grains, with the tree (u_rise: how high, cm).
 // Gradients are given explicitly, so the early discard of the empty part of the quad cannot upset
 // the mip choice.
 const FS = /* glsl */ `
@@ -73,8 +84,11 @@ uniform float u_alpha;
 uniform float u_cut;
 uniform float u_rimPx;
 uniform vec2 u_side;
+uniform float u_solid;
+uniform float u_rise;
+uniform vec3 u_gold;
 varying vec2 vFig;
-
+${GRAIN}
 float cover(vec2 p, vec2 gx, vec2 gy, float fw) {
   float keep = 1.0;
   for (int i = 0; i < NL; i++) {
@@ -89,8 +103,7 @@ float cover(vec2 p, vec2 gx, vec2 gy, float fw) {
     vec4 c = u_cell[i];
     vec2 k = c.zw / box.zw;
     vec4 t = textureGrad(u_atlas, c.xy + clamp(uv, 0.0, 1.0) * c.zw, gx * k, gy * k);
-    float cv = t.r;
-    if (xf2.z >= 0.0) cv = clamp(0.5 + (mix(t.g, t.b, xf2.z) - 0.5) * ${(2 * SDF_R).toFixed(1)} / fw, 0.0, 1.0);
+    float cv = clamp(0.5 + (mix(t.g, t.b, xf2.z) - 0.5) * ${(2 * SDF_R).toFixed(1)} / fw, 0.0, 1.0);
     keep *= 1.0 - cv * (inb.x * inb.y);
   }
   return 1.0 - keep;
@@ -103,12 +116,15 @@ void main() {
   float here = cover(vFig, gx, gy, fw);
   float a = here * u_alpha;
   if (a < u_cut) discard;
+  if (grain(gl_FragCoord.xy) < u_solid) discard;
+  float risen = clamp((u_rise - vFig.y) / 80.0, 0.0, 1.0);
+  if (risen < 1.0 && grain(floor(vFig / 1.5)) >= risen) discard;
   float d = max(u_rimPx * fw, ${RIM_MIN_CM.toFixed(2)});
   float up = cover(vFig + vec2(0.0, d), gx, gy, fw);
   float lf = cover(vFig + vec2(-d, 0.0), gx, gy, fw);
   float rt = cover(vFig + vec2(d, 0.0), gx, gy, fw);
   float rim = clamp((here - up) + u_side.x * (here - lf) + u_side.y * (here - rt), 0.0, 1.0);
-  vec3 col = u_dark + u_rim * (rim * u_rimK);
+  vec3 col = u_dark + u_rim * (rim * u_rimK) + u_gold * (0.6 * pow(1.0 - risen, 2.5));
   gl_FragColor = vec4(col * a, a);
 }
 `;
@@ -141,6 +157,45 @@ void main() {
 }
 `;
 
+const SOLID_VS = /* glsl */ `
+varying vec3 vN;
+varying vec3 vE;
+varying float vUp;
+varying vec2 vP;
+void main() {
+  vP = position.xy;
+  vec4 e = modelViewMatrix * vec4(position, 1.0);
+  vN = normalMatrix * normal;
+  vE = -e.xyz;
+  vUp = normal.y;
+  gl_Position = projectionMatrix * e;
+}
+`;
+const SOLID_FS = /* glsl */ `
+uniform vec3 u_dark;
+uniform vec3 u_rim;
+uniform float u_rimK;
+uniform float u_solid;
+uniform float u_edge;
+uniform float u_rise;
+uniform vec3 u_gold;
+varying vec3 vN;
+varying vec3 vE;
+varying float vUp;
+varying vec2 vP;
+${GRAIN}
+void main() {
+  if (grain(gl_FragCoord.xy) >= u_solid) discard;
+  float risen = clamp((u_rise - vP.y) / 80.0, 0.0, 1.0);
+  if (risen < 1.0 && grain(floor(vP / 1.5)) >= risen) discard;
+  // on a round edge the cosine falls to 0 as the square root of the distance from the outline; the
+  // u_edge (figures.js _tick) is that for a line about as wide as the drawing's
+  float t = clamp(dot(normalize(vN), normalize(vE)), 0.0, 1.0);
+  float rim = 1.0 - smoothstep(u_edge * 0.55, u_edge * 1.05, t);
+  gl_FragColor = vec4(u_dark + u_rim * u_rimK * (rim + 0.05 * max(vUp, 0.0)) + u_gold * (0.6 * pow(1.0 - risen, 2.5)), 1.0);
+}
+`;
+
 export class Figures {
   constructor(exp) {
     this.exp = exp;
@@ -163,6 +218,9 @@ export class Figures {
       u_cut: { value: 0.3 },
       u_rimPx: { value: RIM_PX },
       u_side: { value: new THREE.Vector2(0.55, 0.7) },
+      u_solid: { value: 0 },
+      u_rise: { value: 0 },
+      u_gold: { value: new THREE.Vector3() },
     };
     this.material = new THREE.ShaderMaterial({
       uniforms: this.u,
@@ -198,15 +256,24 @@ export class Figures {
         blendDst: THREE.SrcColorFactor,
       })
     );
+    // seen from above: dark, edged where they turn away from the eye, a breath of the lanterns' light
+    // on what faces up
+    const { u_dark, u_rim, u_rimK, u_solid, u_rise, u_gold } = this.u;
+    this.edge = { value: 0.3 };
+    this.solid = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.ShaderMaterial({ uniforms: { u_dark, u_rim, u_rimK, u_solid, u_rise, u_gold, u_edge: this.edge }, vertexShader: SOLID_VS, fragmentShader: SOLID_FS }));
+    this.solid.name = 'figures-solid';
+    this.solid.frustumCulled = false;
+    this.solid.renderOrder = 1;
     this.shadow.name = 'figures-shadow';
     this.shadow.frustumCulled = false;
     this.shadow.renderOrder = 2; // after the floor dust
     const tick = (renderer) => this._tick(renderer);
     this.mesh.onBeforeRender = tick;
     this.shadow.onBeforeRender = tick;
-    this.mesh.visible = this.shadow.visible = false; // until shown (setOn)
+    this.solid.onBeforeRender = tick;
+    this.mesh.visible = this.shadow.visible = this.solid.visible = false; // until shown (setOn)
     this._build();
-    exp.scene.add(this.mesh, this.shadow);
+    exp.scene.add(this.mesh, this.shadow, this.solid);
   }
 
   setOn(on, now = false) {
@@ -216,6 +283,8 @@ export class Figures {
       this.showK = this._showNow();
       this._last = null;
       this.mesh.visible = this.shadow.visible = true;
+      this.solid.visible = !!this._solidReady;
+      if (!this._solidReady) setTimeout(() => this._buildSolid(), 9000); // the intro is over by then
     }
     if (now) this.onK = this.on ? 1 : 0;
   }
@@ -253,6 +322,17 @@ export class Figures {
     this.shadowU.u_feet.value.set(A.feet[0][0], A.feet[0][1], A.feet[1][0], A.feet[1][1]);
   }
 
+  // the solid ones, made in a spare moment after the first showing (or as soon as they are needed)
+  _buildSolid() {
+    if (this._solidReady) return;
+    this._solidReady = true;
+    const S = buildSolid();
+    this.solid.geometry.setAttribute('position', new THREE.BufferAttribute(S.position, 3));
+    this.solid.geometry.setAttribute('normal', new THREE.BufferAttribute(S.normal, 3));
+    this.solid.geometry.setIndex(new THREE.BufferAttribute(S.index, 1));
+    this.solid.visible = this.mesh.visible;
+  }
+
   _tick(renderer) {
     const frame = renderer.info.render.frame;
     if (frame === this._frame) return;
@@ -266,7 +346,8 @@ export class Figures {
       // faded out: drawn this once more with nothing in it, then left out of the scene
       this.mesh.geometry.setDrawRange(0, 0);
       this.shadow.geometry.setDrawRange(0, 0);
-      this.mesh.visible = this.shadow.visible = false;
+      this.solid.geometry.setDrawRange(0, 0);
+      this.mesh.visible = this.shadow.visible = this.solid.visible = false;
       return;
     }
     // the fireworks show: from the countdown to the last spark (main.js stageCamera)
@@ -282,18 +363,35 @@ export class Figures {
     if (!draw) return;
 
     // place them: on the ground between the trunk and the camera, facing it
-    const place = this.place[exp.portrait ? 'portrait' : 'landscape'];
+    const view = exp.portrait ? 'portrait' : 'landscape';
+    const place = this.place[view];
     const side = place.side * (exp.portrait ? 1 : Math.max(1, exp.camera.aspect / WIDE));
     const az = o.azimuth;
     const sa = Math.sin(az);
     const ca = Math.cos(az);
-    const x = sa * place.r + ca * side;
-    const z = ca * place.r - sa * side;
+    const above = Math.max(0, o.elevation - exp._homeEl);
+    const r = place.r + STEP_OUT[view] * above;
+    const x = sa * r + ca * side;
+    const z = ca * r - sa * side;
     const s = place.height / HIS_CM;
     this.mesh.position.set(x, 0, z);
-    // seen from higher up than the standard view they lean back by as much, so they keep their
-    // height on screen instead of being squashed flat
-    this.mesh.rotation.set(-Math.max(0, o.elevation - exp._homeEl), az, 0, 'YXZ');
+    this.mesh.rotation.set(0, az, 0);
+    const solid = smoothstep(SOLID[0], SOLID[1], above);
+    this.u.u_solid.value = solid;
+    this.solid.position.copy(this.mesh.position);
+    this.solid.rotation.copy(this.mesh.rotation);
+    this.solid.scale.setScalar(s);
+    this.solid.updateMatrixWorld(true);
+    this.solid.geometry.setDrawRange(0, solid > 0 ? Infinity : 0);
+    if (solid > 0) {
+      this._buildSolid();
+      // cm per device pixel where they stand; their bodies are about 9 cm round
+      const cm = (2 * exp.camera.position.distanceTo(this.mesh.position)) / (exp.camera.projectionMatrix.elements[5] * renderer.domElement.height * s);
+      // kept below the cosine of an upright surface from here, which is no edge
+      const c = exp.camera.position;
+      const upright = Math.cos(Math.atan2(c.y - this.mesh.position.y, Math.hypot(c.x - x, c.z - z)));
+      this.edge.value = clamp(Math.sqrt((2 * RIM_PX * cm) / 9), 0.2, Math.min(0.46, 0.8 * upright));
+    }
     this.mesh.scale.setScalar(s);
     this.mesh.updateMatrixWorld(true);
     this.shadow.position.set(x, 0.004, z);
@@ -306,26 +404,31 @@ export class Figures {
     this.layers.forEach((L, i) => {
       const P = poseAt(L, k);
       u.u_xf.value[i].set(L.pivot[0], L.pivot[1], Math.cos(P.a), Math.sin(P.a));
-      u.u_xf2.value[i].set(P.dx, P.dy, L.morph ? k : -1, 0);
+      u.u_xf2.value[i].set(P.dx, P.dy, L.morph ? k : 0, 0);
     });
 
-    // light: the rim comes up with the tree's lights, dims with it for the countdown, softens
-    // while the tree is scattered; it takes the theme's gold
+    // light: the rim dims with the tree for the countdown, softens while the tree is scattered; it
+    // takes the theme's gold. In the intro they are drawn with the tree, from the ground up.
     const eu = exp.u;
-    const grown = smoothstep(0.08, 0.95, eu.u_grow.value) * (0.6 + 0.4 * clamp(eu.u_ignite.value, 0, 1));
+    const grown = 0.6 + 0.4 * clamp(eu.u_ignite.value, 0, 1);
+    const rise = clamp((eu.u_grow.value - RISE[0]) / (RISE[1] - RISE[0]), 0, 1);
+    u.u_rise.value = rise < 1 ? rise * 260 : 1e3;
     const dim = 0.45 + 0.55 * (eu.u_treeDim?.value ?? 1);
     u.u_rimK.value = grown * dim * (1 - 0.45 * exp.scatter);
     const gold = exp.pal[0];
     u.u_rim.value.set(gold.x, gold.y, gold.z).multiplyScalar(RIM_GAIN);
+    u.u_gold.value.set(gold.x, gold.y, gold.z);
     u.u_alpha.value = fade;
     u.u_cut.value = 0.3;
-    this.shadowU.u_k.value = 0.5 * fade * smoothstep(0.0, 0.6, eu.u_diskIn.value);
+    this.shadowU.u_k.value = 0.5 * fade * rise;
   }
 
   dispose() {
-    this.exp.scene.remove(this.mesh, this.shadow);
+    this.exp.scene.remove(this.mesh, this.shadow, this.solid);
     this.mesh.geometry.dispose();
     this.shadow.geometry.dispose();
+    this.solid.geometry.dispose();
+    this.solid.material.dispose();
     this.material.dispose();
     this.shadow.material.dispose();
     this.u.u_atlas.value?.dispose();
