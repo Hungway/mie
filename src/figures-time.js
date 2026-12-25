@@ -4,10 +4,11 @@ import { clamp } from './util.js';
 
 export const ACT = {
   goatIn: 4.3, // the goat comes on
-  goatDecel: 7.2, // slows down
+  goatDecel: 9.0, // slows down
   goatStop: 1.3, // for this long
   from: 5.8, // he notices it: the first frame
-  pat: 10.0, // her hand is over its back; the first pat comes down
+  // the goat stands at 10.1; 1.8 s later the pats (0.8 s), then her hand rests there 1.2 s
+  pat: 11.9, // her hand is over its back; three quick pats, then it rests there
   up: 13.9, // the glyphs are about to light: she lets it go
   to: 17.2, // hand in hand again, looking up: the last frame
 };
@@ -22,8 +23,8 @@ export const ease = (t0, t1, t) => {
 };
 
 // How far her hand is raised above its back at a show time (1 as it comes out over the goat):
-// two pats, and after each the hand stays on the back a good while.
-const PATS = [[0, 1], [0.36, 0], [1.7, 0], [2.08, 1], [2.46, 0]]; // seconds from ACT.pat, raised
+// three quick pats, then the hand stays on the back until she gets up.
+const PATS = [[0, 1], [0.17, 0], [0.2, 0], [0.34, 0.9], [0.47, 0], [0.5, 0], [0.64, 0.9], [0.77, 0]]; // seconds from ACT.pat, raised
 export function patAt(t) {
   const x = t - ACT.pat;
   if (x <= 0) return 1;

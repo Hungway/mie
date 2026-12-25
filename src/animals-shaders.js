@@ -28,7 +28,7 @@ uniform float u_sizeBoost;
 uniform vec3 u_col[5];  // body, rim, hair (mane / tail / beard), accent (hooves), horn
 uniform vec4 u_bone[NB];
 uniform vec4 u_state;  // x visibility, y hair flutter, z dissolve progress (0 = whole), w world units per rig unit
-uniform float u_bold;  // 0..1: small on the ground beside the two figures, drawn firmer against the bright galaxy
+uniform float u_bold;  // 0..1: small on the ground beside the two figures, drawn as a small body of light, without an outline
 uniform vec4 u_dis;    // dissolve: x rear of the body, y length (rig units), z time since start; w stride phase (horse)
 
 attribute vec4 aSkin;  // bone a, bone b, weight of b, role (0 body, 1 rim, 2 hair, 3 horn, 4 eye, 5 hoof)
@@ -93,15 +93,18 @@ void main() {
     gl_PointSize = 0.0;
     return;
   }
-  px = px * 3.2 + 2.0 + 3.0 * u_bold * u_pixelScale / 1000.0;
+  px = px * mix(3.2, 2.4, u_bold) + 2.0;
   gl_PointSize = min(px, 40.0);
   vPx = gl_PointSize;
-  fade *= 1.0 + 1.5 * u_bold;
+  if (role > 0.5 && role < 1.5) fade *= 1.0 - u_bold; // nor a dark line round it
   float occ = role > 1.5 && role < 2.5 ? 0.35 : role > 3.5 ? 0.0 : 1.0;
   vColor = vec3(clamp(aInfo.y * 2.2, 0.0, 1.0) * occ * u_state.x * fade * (dis > 0.0 ? pow(1.0 - clamp(dis * 1.3, 0.0, 1.0), 2.0) : 1.0));
   return;
 #endif
-  px *= 1.0 + 0.22 * u_bold;
+  // no drawn outline: the edge lights sink into the body's, which carry the form
+  px *= 1.0 + 0.2 * u_bold;
+  float inner = aSkin.x > 3.5 ? 0.75 : mix(0.45, 3.0, smoothstep(0.02, 0.07, abs(position.z)));
+  gain *= mix(1.0, role > 0.5 && role < 1.5 ? 0.05 : role < 0.5 ? inner : 1.0, u_bold);
   gl_PointSize = min(px, 14.0);
   vPx = gl_PointSize;
 

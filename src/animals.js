@@ -1617,7 +1617,7 @@ export class Animals {
     const p = this.plan;
     const tc = ts - p.gIn;
     const T1 = p.gDecel - p.gIn;
-    const f0 = 1 / 0.4;
+    const f0 = 1 / (this.petting ? 0.5 : 0.4); // strides per second: at a stroll, up to her
     if (tc < T1) return { x: p.goatX0 + p.goatV0 * tc, phi: f0 * tc, a: 1, rate: f0 };
     const u = Math.min(1, (tc - T1) / p.gStop);
     const k = 1 - Math.pow(1 - u, 3);
@@ -1629,51 +1629,35 @@ export class Animals {
     };
   }
 
-  // Its way to her: from beyond the right edge to her side, curving inwards, so that it arrives
-  // facing left and away from the camera (GOAT_AT). Points evenly spaced along it.
+  // Its way to her: straight across the picture from beyond the right edge, side on to the screen,
+  // at the depth where it will stand (GOAT_AT). a: how far it has turned away from the camera.
   _goatPath() {
     const p = this.plan;
     const m = this.exp.figures.mesh;
     const az = this.exp.orbit?.azimuth ?? p.az0;
     if (this._path && this._path.plan === p && this._path.az === az) return this._path;
     const s = m.scale.x;
-    const S = p.feet.clone().addScaledVector(p.right, p.goatX0);
-    this._follow(S, S);
-    // the same places as the figures' own (they face the camera)
-    const local = (x, z) => new THREE.Vector3(m.position.x + (Math.cos(az) * x + Math.sin(az) * z) * s, 0, m.position.z + (-Math.sin(az) * x + Math.cos(az) * z) * s);
-    const E = local(GOAT_AT.x, GOAT_AT.z);
-    S.y = p.feet.y;
-    const d = S.distanceTo(E) * 0.42;
-    const C = local(GOAT_AT.x + (Math.cos(GOAT_AT.turn) * d) / s, GOAT_AT.z + (Math.sin(GOAT_AT.turn) * d) / s);
-    C.y = 0;
-    const N = 48;
-    const pts = [];
-    const at = [0];
-    for (let i = 0; i <= N; i++) {
-      const u = i / N;
-      pts.push(S.clone().multiplyScalar((1 - u) * (1 - u)).addScaledVector(C, 2 * u * (1 - u)).addScaledVector(E, u * u));
-      if (i) at.push(at[i - 1] + pts[i].distanceTo(pts[i - 1]));
-    }
-    return (this._path = { plan: p, az, pts, at, len: at[N] });
+    const right = new THREE.Vector3(Math.cos(az), 0, -Math.sin(az)); // as the figures face
+    const E = m.position.clone().setY(0).addScaledVector(right, GOAT_AT.x * s);
+    E.x += Math.sin(az) * GOAT_AT.z * s;
+    E.z += Math.cos(az) * GOAT_AT.z * s;
+    // the edge of the picture at that depth (p.goatX0: the same at the other animals' feet)
+    const out = new THREE.Vector3(Math.sin(az), 0, Math.cos(az)); // towards the camera
+    const cam = p.camPos.length();
+    const near = (cam - E.dot(out)) / (cam - this._follow(p.feet, this._r).dot(out));
+    const len = Math.max(0, (p.goatX0 - 0.95 * p.gsc) * near + 0.95 * p.gsc - E.dot(right));
+    return (this._path = { plan: p, az, E, right, out, len });
   }
 
   _goatGround(ts, pos, X) {
     const p = this.plan;
     const w = this._goatWalk(ts);
     if (this.petting) {
-      const { pts, at } = this._goatPath();
-      const d = clamp(p.goatX0 - w.x, 0, at[at.length - 1]);
-      let i = 0;
-      while (i < at.length - 2 && at[i + 1] < d) i++;
-      const u = (d - at[i]) / (at[i + 1] - at[i]);
-      pos.lerpVectors(pts[i], pts[i + 1], u);
-      // the way it is heading, eased from one stretch to the next
-      const a = pts[Math.max(0, i - 1)];
-      const b = pts[Math.min(pts.length - 1, i + 2)];
-      const e = this._head || (this._head = new THREE.Vector3());
-      X.subVectors(pts[i + 1], a).normalize();
-      e.subVectors(b, pts[i]).normalize();
-      X.lerp(e, u).setY(0).normalize();
+      const { E, right, out, len } = this._goatPath();
+      pos.copy(E).addScaledVector(right, Math.max(0, len - (p.goatX0 - w.x)));
+      // side on all the way; only its last steps turn it a little away, its back to her hand
+      const a = GOAT_AT.turn * ease((ts - p.gDecel - 0.1) / (p.gStop + 0.1));
+      X.copy(right).multiplyScalar(-Math.cos(a)).addScaledVector(out, -Math.sin(a));
       return w;
     }
     pos.copy(p.feet).addScaledVector(p.right, w.x);

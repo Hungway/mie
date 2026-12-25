@@ -148,7 +148,7 @@ void main() {
   float rt = cover(vFig + vec2(d, 0.0), gx, gy, fw);
   float rim = clamp((here - up) + u_side.x * (here - lf) + u_side.y * (here - rt), 0.0, 1.0);
   // her arm held out slopes gently: its underside would catch a broken line of dots
-  if (u_bookOn > 0.5) rim *= smoothstep(0.1, 0.4, rim);
+  if (u_bookOn > 0.5) rim *= smoothstep(0.22, 0.5, rim);
   vec3 col = u_dark + u_rim * (rim * u_rimK) + u_gold * (0.6 * pow(1.0 - risen, 2.5));
   gl_FragColor = vec4(col * a, a);
 }

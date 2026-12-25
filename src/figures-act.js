@@ -25,14 +25,14 @@ const track = (keys, t) => {
 };
 // the state of the two at a show time; pat: how far her hand is raised in a pat (0..1)
 const stateAt = (t, pat = 0) => ({
-  down: track([[8.1, 0], [9.45, 1], [14.0, 1], [15.45, 0]], t), // 0 standing, 0.5 half way, 1 crouched
-  side: track([[8.05, 0], [8.8, 1], [14.75, 1], [15.5, 0]], t), // her head: 0 from behind, 1 in profile
-  reach: track([[8.75, 0], [9.9, 1], [13.9, 1], [14.55, 0]], t), // her near arm out over the goat
+  down: track([[10.0, 0], [11.35, 1], [14.0, 1], [15.45, 0]], t), // 0 standing, 0.5 half way, 1 crouched
+  side: track([[9.95, 0], [10.7, 1], [14.75, 1], [15.5, 0]], t), // her head: 0 from behind, 1 in profile
+  reach: track([[10.65, 0], [11.8, 1], [13.9, 1], [14.55, 0]], t), // her near arm out over the goat
   // their hands together: she lets go before she turns, and takes his hand again only when she
   // stands with her back to us, so that it is plainly her other hand
-  grip: track([[7.6, 1], [8.25, 0], [15.35, 0], [16.2, 1]], t),
-  him: track([[8.05, 0], [9.3, 1], [14.9, 1], [15.75, 0]], t), // he turns to her
-  look: track([[5.8, 12], [6.9, -7], [8.1, -7], [9.3, -19], [14.0, -19], [15.2, -8], [16.2, -7], [17.1, 12]], t), // his head, degrees up
+  grip: track([[9.5, 1], [10.15, 0], [15.35, 0], [16.2, 1]], t),
+  him: track([[9.95, 0], [11.2, 1], [14.9, 1], [15.75, 0]], t), // he turns to her
+  look: track([[5.8, 12], [6.9, -7], [10.0, -7], [11.2, -19], [14.0, -19], [15.2, -8], [16.2, -7], [17.1, 12]], t), // his head, degrees up
   pat,
 });
 const FRAMES = [];
@@ -41,7 +41,7 @@ let UP_F = 0;
 {
   const add = (t, pat) => FRAMES.push({ t, pat });
   for (const t of [5.8, 6.1, 6.35, 6.6, 6.9]) add(t, 0);
-  for (let t = 7.6; t < ACT.pat - 0.05; t += 0.1) add(t, 1);
+  for (let t = 9.5; t < ACT.pat - 0.05; t += 0.1) add(t, 1);
   add(ACT.pat, 1);
   PAT_F.push(FRAMES.length - 1);
   for (const p of [0.75, 0.5, 0.25, 0]) {
