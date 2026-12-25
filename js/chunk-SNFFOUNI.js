@@ -1,0 +1,2 @@
+/* three.js: Copyright 2010-2026 Three.js Authors, MIT (vendor/three.LICENSE) */
+import{c as p}from"./chunk-VMHGX5HB.js";var c={goatIn:4.3,goatDecel:9,goatStop:1.3,from:5.8,pat:11.9,up:13.9,to:17.2},u={x:89,z:-10,turn:45*Math.PI/180,cm:55},a=(e,r,t)=>{let n=p((t-e)/(r-e),0,1);return n*n*n*(n*(n*6-15)+10)},o=[[0,1],[.17,0],[.2,0],[.34,.9],[.47,0],[.5,0],[.64,.9],[.77,0]];function x(e){let r=e-c.pat;if(r<=0)return 1;for(let t=1;t<o.length;t++)if(r<o[t][0])return o[t-1][1]+(o[t][1]-o[t-1][1])*a(o[t-1][0],o[t][0],r);return 0}export{c as a,u as b,a as c,x as d};
