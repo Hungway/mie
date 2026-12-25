@@ -1,7 +1,7 @@
 import { Experience } from './experience.js';
 import { THEMES, THEME_ORDER } from './themes.js';
 import { Sound, TRACKS } from './audio.js';
-import { loadMoreFonts, fontReady, registerWorker, slowLine } from './load.js';
+import { panelFonts, fontReady, registerWorker, slowLine } from './load.js';
 
 // start-up milestones for the watch in index.html (the fallback line and the ?diag readout)
 const mark = (name) => window.__gltDiag?.mark(name);
@@ -104,14 +104,26 @@ function applyTitle() {
 applyTitle();
 applyParts();
 // fonts beyond the intro's own glyphs: start them now that the scripts are in (load.js)
-if (!slowLine()) loadMoreFonts();
+if (!slowLine()) panelFonts();
 fontReady('400 16px "LXGW WenKai"', card.to + card.lines.join(''));
 
 // ---------- scene and sound: the tree starts growing at load ----------
 // (the picture quality is always automatic; a level chosen in the settings of old is forgotten)
 store.set('glt.quality', null);
+// On a slow line the first 10 s of music (~80 KB) go before everything else that is still to come, and the
+// rest comes one by one, each once the music has enough in hand; else everything at once.
+let musicHere = () => {};
+let queue = slowLine() ? new Promise((go) => (musicHere = go)) : null;
+const inTurn = (load) => {
+  if (!queue) return load();
+  const done = queue.then(() => sound.spare(8000)).then(load);
+  queue = done.catch(() => {});
+  return done;
+};
+let fireworksTurn;
 const exp = new Experience($('scene'), {
   gate: false,
+  later: new Promise((go) => (fireworksTurn = go)), // when the fireworks may load
   theme: store.get('glt.theme'),
 });
 exp.on('introstart', () => mark('intro'));
@@ -133,8 +145,7 @@ exp.on('firstframe', () => sound.load());
 setTimeout(() => sound.load(), 6000); // in case the scene never draws
 window.__exp = exp;
 window.__sound = sound;
-// Particle horse and goat for the fireworks show: a module of its own; the page works without it.
-import('./animals.js').then(({ Animals }) => { exp.animals = new Animals(exp); }).catch(() => {});
+sound.first(7000, 2).then(musicHere);
 
 // ---------- music: plays by itself where the browser allows it, otherwise from the first touch or key ----------
 const HINT = matchMedia('(pointer: coarse)').matches ? '单指旋转 · 双指缩放 · 轻点夜空放烟花' : '拖动旋转 · 滚轮缩放 · 轻点夜空放烟花';
@@ -167,7 +178,6 @@ const lineFree = slowLine()
       new Promise((go) => setTimeout(() => !musicStarted && go(), 60000)),
     ])
   : Promise.resolve();
-if (slowLine()) lineFree.then(loadMoreFonts);
 // The tap that turns the sound on does only that (owner): no firework, no pulse of the tree, and the
 // gesture hint stays, as it only shows after it. Only the first one: should the sound stay blocked,
 // later taps are ordinary ones. (Listens before unlock does, which may start the music at once.)
@@ -616,6 +626,7 @@ function syncOpen() {
 // Open the panel, the music popover, or neither (null).
 function openOnly(which) {
   panel.classList.toggle('hidden', which !== 'panel');
+  if (which && slowLine()) panelFonts(); // wanted now
   if (which === 'music') music?.open();
   else if (musicOpen()) music.close();
   syncOpen();
@@ -648,7 +659,7 @@ window.addEventListener('keydown', (e) => {
 });
 
 // Loaded on its own, like the fireworks: the tree never waits for (or breaks because of) the popover.
-import('./music-ui.js')
+inTurn(() => import('./music-ui.js'))
   .then(({ initMusicUI }) => {
     music = initMusicUI({ sound, button: btnMusic });
     if (params.has('music')) openOnly('music');
@@ -915,7 +926,7 @@ const showFigures = (on) => {
   tgFigures.textContent = on ? '显示' : '隐藏';
   if (figures) figures.setOn(on);
   else if (on && !figuresLoading) {
-    figuresLoading = import('./figures.js')
+    figuresLoading = inTurn(() => import('./figures.js'))
       .then(({ Figures }) => {
         figures = exp.figures = new Figures(exp);
         // shown from the start: there from the first frame; turned on later: a short fade in
@@ -1034,3 +1045,12 @@ for (const type of ['gesturestart', 'gesturechange']) document.addEventListener(
   }, { passive: true });
 }
 if (params.has('panel')) openOnly('panel');
+
+// Next in line on a slow connection (after the two people): the fireworks. Then the panels' own characters, and the horse and goat for the show
+// (a module of its own; the page works without it).
+inTurn(() => {
+  fireworksTurn();
+  return queue && Promise.race([new Promise((go) => exp.on('fireworksready', go)), new Promise((go) => setTimeout(go, 15000))]);
+});
+if (slowLine()) inTurn(panelFonts);
+inTurn(() => import('./animals.js')).then(({ Animals }) => { exp.animals = new Animals(exp); }).catch(() => {});

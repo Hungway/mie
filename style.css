@@ -390,6 +390,9 @@ body.music-pending #btn-music { animation: music-call 2.8s ease-in-out infinite;
 .field input:focus, .field textarea:focus { border-color: var(--ui-line-strong); background: rgba(255, 255, 255, 0.06); }
 .field input::placeholder, .field textarea::placeholder { color: var(--ui-faint); opacity: 1; }
 .field input, .field textarea { caret-color: var(--ui); }
+/* until the core font file is in (load.js panelFonts): one system font, never two within a word */
+body.fonts-late :is(.panel, .music-pop, .star-names),
+body.fonts-late :is(.panel, .music-pop) :is(input, textarea, button, span) { font-family: 'Kaiti SC', 'PingFang SC', 'Noto Sans CJK SC', sans-serif; }
 .toggle {
   height: 24px;
   padding: 0 10px;

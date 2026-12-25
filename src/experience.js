@@ -390,7 +390,8 @@ export class Experience {
 
   // Loaded on its own so the tree never waits for (or breaks because of) the fireworks.
   _initFireworks() {
-    import('./fireworks.js')
+    Promise.resolve(this.opts.later)
+      .then(() => import('./fireworks.js'))
       .then(({ Fireworks }) => {
         const fx = FIREWORKS_QUALITY[this.quality.id] ?? FIREWORKS_QUALITY.full;
         const fw = new Fireworks({ ...fx, dpr: this.u.u_dpr.value });

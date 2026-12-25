@@ -59,6 +59,15 @@ export function loadMoreFonts() {
   return moreFonts;
 }
 
+// The panels, the music list and the star names use characters of the core file. Until it is in they
+// are set in one system font (body.fonts-late, style.css): never two fonts within a word.
+export function panelFonts() {
+  return loadMoreFonts()
+    .then(() => document.fonts.load('400 14px "LXGW WenKai"', '显示'))
+    .then((faces) => faces.length && document.body.classList.remove('fonts-late'))
+    .catch(() => {});
+}
+
 // Resolves when `text` can be drawn in `font` (a CSS font shorthand), or after `ms` at the latest,
 // so a title or letter is never held back for long by a slow or failing font.
 export function fontReady(font, text, ms = 5000) {
@@ -69,7 +78,7 @@ export function fontReady(font, text, ms = 5000) {
     /* fonts API locked down */
   }
   if (!load) return Promise.resolve();
-  // a slow line: the first fonts have the default texts; the rest comes after the music (main.js)
+  // a slow line: the first fonts have the default texts; the rest comes after the first music (main.js)
   const ready = (slowLine() && !moreFonts ? Promise.resolve() : loadMoreFonts())
     .then(() => document.fonts.load(font, text))
     .catch(() => {});

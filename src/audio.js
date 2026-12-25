@@ -2,15 +2,17 @@
 // plus one-shot effects. Nothing downloads until load() (main.js: after the first frame, so the page
 // itself comes first; a tap loads at once); then the chosen piece and the effects. preloadRest() fetches
 // the other pieces one by one in the background once the page is up. A switch to a piece that is not
-// decoded yet starts at once through an <audio> element (from the downloaded bytes, or streamed while
-// they download) and hands over to the gapless loop as soon as that is decoded. The first piece does
-// the same when the music is to start before it has downloaded, lined up with the intro clock. The audio context
-// comes from unlock(); browsers only let it run after a tap or key press.
-// On a slow line (slowLine() in load.js, no music LITE_AFTER_MS after it was wanted, or a stream that runs
-// dry) the music has the line to itself: the piece streams from audio/lite/ (64 kbit/s, 1.3 MB instead of
-// 3.3) from its beginning, not lined up with the intro clock (that seeks into data which is not there
-// yet). Effects and the full file come one by one, only while the stream has LITE_AHEAD seconds in hand;
-// the full file then takes over at the same spot. The other pieces are not fetched ahead.
+// decoded yet starts at once from its short files (music-stream.js; from the downloaded bytes through an
+// <audio> element when they are here already) and hands over to the gapless loop as soon as that is
+// decoded. The first piece does the same, lined up with the intro clock. The first short file (~40 KB)
+// is the first thing load() asks for. Browsers without AAC stream the full MP3 through an <audio> element.
+// The audio context comes from unlock(); browsers only let it run after a tap or key press.
+// On a slow line (slowLine() in load.js, no music LITE_AFTER_MS after it was wanted, or short files that run
+// out) the music has the line to itself: it starts from its beginning unless the spot the intro clock
+// wants is here, effects and the full file come one by one, only while LITE_AHEAD seconds of music are in
+// hand, and the other pieces are not fetched ahead.
+
+import { MusicStream, Pieces } from './music-stream.js';
 
 export const TRACKS = [
   { id: 'theme', title: '火树银花', seconds: 166.13877551020408, start: 0.5 },
@@ -51,9 +53,10 @@ const SEEK_LEAD = 0.25; // a bridge's first seek into data not yet here aims thi
 // seeks aim ahead by as long as the last one took
 const DRIFT_MAX = 0.06; // a start is aimed again while it is further off the intro clock than this (s)
 const LITE_AFTER_MS = 7000;
-const LITE_AHEAD = 20;
-const LITE_FIRST = 5; // it is heard once it has this much (s) in hand ...
-const LITE_HOLD_MS = 7000; // ... or after waiting this long
+const LITE_AHEAD = 30;
+const SPARE = 8; // see spare()
+const FULL_AHEAD = 10; // on any line the full file waits for this much music (s) in hand
+const CATCH_UP_MS = 2500; // the spot the intro clock wants may take this long to come, then: the beginning
 const LITE_CHUNK = 48 * 1024; // the full file comes in pieces of this size then
 const PRELOAD_AFTER_MS = 6000; // background preload starts this long after the first piece plays
 const PRELOAD_GAP_MS = 1500; // and leaves this much quiet time between pieces
@@ -166,11 +169,13 @@ export class Sound {
     } catch {
       /* storage blocked */
     }
+    this._segs = new Map(); // piece index -> Pieces, its short files
+    this._opening = null; // resolves when the first short files are here (or the full file is, or neither can be had)
     this._files = new Map(); // url -> { state, t, ok: Promise<bool>, bytes: Promise<ArrayBuffer|null>|null }
     this._fxBuffers = new Map(); // decoded effects stay; they are small
     this._fxJobs = new Map();
     // Music. A decoded piece is ~60 MB of floats, so only these hold one:
-    this._voice = null; // the piece playing: { idx, buf, src, gain, at, offset, loop }
+    this._voice = null; // the piece playing: { idx, buf, src, gain, at, offset, loop }; from a bridge: { idx, el or stream, gain, bridge }
     this._fading = null; // the piece fading out during a crossfade
     this._spare = null; // the chosen piece, decoded before it is wanted: { idx, buf }
     this._good = -1; // the last piece that decoded, to fall back on
@@ -202,81 +207,108 @@ export class Sound {
     if (this._loading) return;
     this._loading = true;
     if (this._slow()) this._goLite();
-    if (this._lite) {
-      this._laterFx = true;
-      (async () => {
-        for (const name of [...EFFECTS, ...EFFECTS_LATER]) {
-          while (!this._room()) await new Promise((r) => setTimeout(r, 500));
-          await this._get(this._fxUrl(name)).bytes;
-          if (this.ctx) this._fxBuffer(name);
-        }
-      })();
-      this._kick();
-      return;
-    }
-    const later = () => {
-      if (this._laterFx) return;
-      this._laterFx = true;
-      for (const name of EFFECTS_LATER) this.want(name);
-    };
-    this._get(this._trackUrl(this._track)).bytes.then(later);
-    setTimeout(later, LATER_CAP_MS);
-    for (const name of EFFECTS) this._get(this._fxUrl(name));
-    if (this.ctx) for (const name of EFFECTS) this._fxBuffer(name);
+    this._opening = this._open(this._track).then(() => {
+      if (this._lite) return this._loadInTurn();
+      const later = () => {
+        if (this._laterFx) return;
+        this._laterFx = true;
+        for (const name of EFFECTS_LATER) this.want(name);
+      };
+      this._get(this._trackUrl(this._track)).bytes.then(later);
+      setTimeout(later, LATER_CAP_MS);
+      for (const name of EFFECTS) this._get(this._fxUrl(name));
+      if (this.ctx) for (const name of EFFECTS) this._fxBuffer(name);
+    });
     this._kick();
   }
 
-  // From here on the small files (where there are any: only AAC has them).
+  // The first short files of the piece, before anything else; none when an earlier visit kept the full file.
+  async _open(idx) {
+    const P = this._pieces(idx);
+    if (!P || (await this._cached(this._trackUrl(idx)))) return;
+    await Promise.race([P.fill(0, this._lite ? LITE_AHEAD : 5), new Promise((r) => setTimeout(r, 20000))]);
+  }
+
+  // Resolves when the first `n` short files are in, or after `ms` (main.js: what else may use a slow line then).
+  async first(ms, n = 1) {
+    const until = performance.now() + ms;
+    while (performance.now() < until) {
+      const P = this._pieces(this._track);
+      const full = this._files.get(this._trackUrl(this._track));
+      if (!P || (P.bytes[0] && P.bytes[n - 1]) || (full && full.buf)) return;
+      await new Promise((r) => setTimeout(r, 80));
+    }
+  }
+
+  // Resolves when the music can do without the line for a while, or after `ms`.
+  async spare(ms) {
+    const until = performance.now() + ms;
+    const need = () => {
+      const b = this._voice ? this._voice.bridge : this._bridge;
+      return b && b.stream && b.stream.ahead() < SPARE;
+    };
+    while (need() && performance.now() < until) await new Promise((r) => setTimeout(r, 150));
+  }
+
+  // On a slow line: the effects one by one, while the music has enough in hand.
+  _loadInTurn() {
+    this._laterFx = true;
+    (async () => {
+      for (const name of [...EFFECTS, ...EFFECTS_LATER]) {
+        while (!this._room()) await new Promise((r) => setTimeout(r, 500));
+        await this._get(this._fxUrl(name)).bytes;
+        if (this.ctx) this._fxBuffer(name);
+      }
+    })();
+  }
+
+  // The short files of a piece, or null where there are none (no AAC, or they could not be had).
+  _pieces(idx) {
+    if (this.ext !== 'm4a') return null;
+    let P = this._segs.get(idx);
+    if (!P) this._segs.set(idx, (P = new Pieces(this.base, TRACKS[idx].id, TRACKS[idx].seconds)));
+    return P.missing ? null : P;
+  }
+
+  // From here on the music comes first (where there are short files: only AAC has them).
   _goLite() {
     this._lite = this.ext === 'm4a';
   }
 
-  // The music is wanted and nothing is heard, or its stream ran dry: the line is too slow for the full
-  // file. The element that a tap has let play goes on with the small one (iOS would not start a new one).
+  // The music is wanted and nothing is heard, or it ran out: the line is too slow for everything at once.
   _tooSlow() {
     const v = this._voice;
-    if (this._lite || !this._musicOn || !this.running || (v && !v.el) || this._decoded(this._track)) return;
+    if (this._lite || !this._musicOn || !this.running || (v && !v.stream) || this._decoded(this._track)) return;
     const full = this._files.get(this._trackUrl(this._track));
     if (full && full.done) return; // here already, only decoding
     this._goLite();
-    if (!this._lite) return;
-    const b = v ? v.bridge : this._bridge;
-    if (b && !b.blob && b.idx === this._track) {
-      const at = v ? b.el.currentTime : 0;
-      b.url = this._liteUrl(b.idx);
-      b.el.src = b.url;
-      if (at > 1) b.el.addEventListener('loadedmetadata', () => (b.el.currentTime = at), { once: true });
-      this._playBridge(b);
-    }
-    this._kick();
   }
 
   // On a slow line: may something else use it now? Yes while no music is wanted, and while the stream
   // has enough in hand (or the browser has stopped reading ahead by itself).
   _room() {
-    if (!this._lite || !this._musicOn || !this.running) return true;
-    const b = this._voice ? this._voice.bridge : this._bridge;
-    if (this._voice && !b) return true; // the decoded loop plays
-    if (!b || b.freed) return performance.now() - this._wantedAt > 15000; // no stream here: the full file must come
-    return !!this._voice && (this._ahead(b.el) >= LITE_AHEAD || (b.el.networkState === 1 && this._ahead(b.el) > 12));
+    return !this._lite || this._safe();
   }
 
-  // Seconds of music the element has in hand; Infinity when it has all up to the end.
-  _ahead(el) {
-    const { buffered: r, currentTime: t, duration } = el;
-    for (let i = 0; i < r.length; i++) if (r.start(i) <= t + 0.1 && r.end(i) > t) return r.end(i) >= duration - 0.5 ? Infinity : r.end(i) - t;
-    return 0;
+  // Has the music enough in hand for a download that may take a while? (The full file asks on any line.)
+  _safe() {
+    if (!this._musicOn || !this.running) return true;
+    const b = this._voice ? this._voice.bridge : this._bridge;
+    if (this._voice && !b) return true; // the decoded loop plays
+    if (b && b.stream) return !!b.voice && b.stream.ahead() >= (this._lite ? LITE_AHEAD : FULL_AHEAD);
+    if (!this._lite || (b && b.blob)) return true;
+    return performance.now() - this._wantedAt > 15000; // nothing on its way: the full file must come
   }
 
   get slow() {
     return this._lite;
   }
 
-  // Resolves when the music needs the line no more: all of the stream is in, or the decoded loop plays.
+  // Resolves when the music needs the line no more for a good while, or the decoded loop plays.
   async lineFree() {
     for (;;) {
       const v = this._voice;
-      if (v && (!v.el || v.bridge.blob || this._ahead(v.el) === Infinity)) return;
+      if (v && (v.stream ? v.stream.ahead() > 40 : !v.el || v.bridge.blob)) return;
       await new Promise((r) => setTimeout(r, 500));
     }
   }
@@ -410,7 +442,7 @@ export class Sound {
       this._startReq = { t0, fromStart, resolve };
       this._kick();
     });
-    setTimeout(() => this._tooSlow(), LITE_AFTER_MS);
+    setTimeout(() => !this._voice && this._tooSlow(), LITE_AFTER_MS);
     this._changed();
     return p;
   }
@@ -511,10 +543,6 @@ export class Sound {
     return `${this.base}${TRACKS[idx].id}.${this.ext}`;
   }
 
-  _liteUrl(idx) {
-    return `${this.base}lite/${TRACKS[idx].id}.${this.ext}`;
-  }
-
   // One worker moves the music toward what is wanted (which piece, playing or not), one step at a time.
   _kick() {
     if (this._wake) this._wake();
@@ -561,10 +589,12 @@ export class Sound {
     if (this._isMissing(url)) return this._missing(idx);
     const live = this._musicOn && this.running;
     const v = this._voice;
-    if (v && v.idx === idx && !v.el && !(live && this._startReq)) {
+    if (v && v.idx === idx && !v.bridge && !(live && this._startReq)) {
       this._settle(idx, true);
       return true;
     }
+    if (live && this._startReq && !this._decoded(idx)) this._startBridge(idx, this._startReq); // heard while the full file downloads / decodes
+    if ((await this._waitFor(this._opening)) === WOKEN || idx !== this._track) return false; // the short files go first
     if (!this.ctx) {
       // nothing can decode yet: just have the file here
       const ok = await this._waitFor(this._get(url).ok);
@@ -578,7 +608,6 @@ export class Sound {
       // memory: hold at most the piece playing plus the one coming in
       if (this._spare && this._spare.idx !== idx) this._spare = null;
       if (live && this._voice && this._voice.buf) this._dropFading(); // (a bridge holds no decoded piece)
-      if (live && this._startReq) this._startBridge(idx, this._startReq); // heard while it downloads / decodes
       const bytes = await this._waitFor(this._get(url).bytes);
       if (bytes === WOKEN || idx !== this._track) return false;
       if (!bytes) return this._missing(idx);
@@ -648,10 +677,10 @@ export class Sound {
     let fadeIn = XFADE_IN;
     let fadeOut = XFADE_OUT;
     if (this._bridge && !(old && old.bridge === this._bridge)) this._cancelBridge(); // never got going
-    if (!req && old && old.el && old.idx === idx) {
+    if (!req && old && old.bridge && old.idx === idx) {
       // the bridge plays this piece already: carry on from the same spot (LEAD ahead, when the loop starts)
       // (still in the head padding, where a streamed element starts: start the loop there too)
-      const at = old.el.currentTime - head + LEAD;
+      const at = (old.stream ? old.stream.position() : old.el.currentTime - head) + LEAD;
       offset = at < 0 ? Math.max(-head, at) : mod(at, loop);
       fadeIn = HANDOVER;
       fadeOut = HANDOVER;
@@ -699,6 +728,7 @@ export class Sound {
   }
 
   _position(v) {
+    if (v.stream) return v.stream.position();
     return mod(v.offset + Math.max(0, this.ctx.currentTime - v.at), v.loop);
   }
 
@@ -712,7 +742,7 @@ export class Sound {
 
   // Stop a voice `after` seconds from now (a buffer voice, or a bridge's element) and let it go.
   _halt(v, after) {
-    if (v.el) {
+    if (v.bridge) {
       setTimeout(() => this._release(v), after * 1000 + 30);
       return;
     }
@@ -738,7 +768,7 @@ export class Sound {
   _release(v) {
     if (v.released) return;
     v.released = true;
-    if (v.el) {
+    if (v.bridge) {
       this._freeBridge(v.bridge);
     } else {
       try {
@@ -754,10 +784,10 @@ export class Sound {
 
   // ---------------------------------------------------------------- the <audio> bridge
 
-  // Start piece idx now through an <audio> element (a switch while the music plays, or the music's
-  // start, `req`, when the piece isn't decoded): from the downloaded bytes if they are here, else
-  // streamed from the file (range requests, the browser's own buffering). The decoded loop takes
-  // over when it's ready.
+  // Start piece idx now (a switch while the music plays, or the music's start, `req`, when the piece isn't
+  // decoded): through an <audio> element from the downloaded bytes if they are here, else from the short
+  // files, else (no AAC) through an element that streams the full file. The decoded loop takes over when
+  // it's ready.
   _startBridge(idx, req = null) {
     if (!this.ctx || !this._loading) return;
     let b = this._bridge;
@@ -768,6 +798,8 @@ export class Sound {
     if (b && (b.voice || b.req)) return; // on its way already
     if (!b) {
       if (!this.running || !this._musicOn || this._decoded(idx) || (this._startReq && !req)) return;
+      const f = this._files.get(this._trackUrl(idx));
+      if (!(f && f.buf) && this._pieces(idx)) return this._startStream(idx, req);
       b = this._makeBridge(idx);
       if (!b) return;
       this._playBridge(b);
@@ -778,11 +810,47 @@ export class Sound {
     }
   }
 
+  // Piece idx from its short files, at the spot `req` wants once that is here, else from its beginning.
+  _startStream(idx, req) {
+    const { ctx } = this;
+    const P = this._pieces(idx);
+    const gain = ctx.createGain();
+    gain.gain.value = 0;
+    gain.connect(this._musicBus);
+    const b = { idx, url: null, el: null, stream: null, node: null, gain, blob: null, head: 0, voice: null, req };
+    this._bridge = b;
+    const t = performance.now();
+    const from = (ahead) => {
+      if (!req || req.fromStart) return 0;
+      const pos = this._wanted(b, req, ahead);
+      const here = P.ahead(pos);
+      return here > 8 || (!this._lite && (here > 1.5 || performance.now() - t < CATCH_UP_MS)) ? pos : 0;
+    };
+    b.stream = new MusicStream(ctx, gain, P, {
+      from,
+      onstart: () => {
+        if (this._bridge === b && !b.voice && !b.freed) this._goLive(b);
+      },
+      ondry: () => this._tooSlow(),
+      onfail: () => {
+        // no such files: the old way, an element or the decoded loop
+        if (this._voice && this._voice.bridge === b) this._voice = null;
+        b.voice = null;
+        this._freeBridge(b);
+        if (req && !this._startReq && this._musicOn && !this._voice) this._startReq = { t0: performance.now(), fromStart: true, resolve() {} };
+        this._kick();
+      },
+    });
+    return undefined;
+  }
+
   // Inside a tap, before the context runs: an element that has started inside a gesture may play
   // later too (iOS), so the first piece's bridge is made and started now, silent (from memory or streamed).
   _primeBridge() {
     if (!this._loading || this._voice || this._bridge || this._decoded(this._track)) return;
     // (bytes already here, from the cache: the bridge plays them from memory while they decode)
+    const f = this._files.get(this._trackUrl(this._track));
+    if (!(f && f.buf) && this._pieces(this._track)) return; // the short files need no element
     const b = this._makeBridge(this._track);
     if (b) this._playBridge(b);
   }
@@ -793,7 +861,6 @@ export class Sound {
     const url = this._trackUrl(idx);
     if (this._isMissing(url)) return null;
     const f = this._files.get(url);
-    const from = this._lite ? this._liteUrl(idx) : url;
     const head = Math.max(0, TRACKS[idx].start || 0);
     let el, node, gain, blob = null;
     try {
@@ -803,7 +870,7 @@ export class Sound {
       if (f && f.buf) blob = URL.createObjectURL(new Blob([f.buf], { type: this.ext === 'm4a' ? 'audio/mp4' : 'audio/mpeg' }));
       // from memory it starts at the loop start; streamed it starts at 0 (a seek could have to wait for
       // the whole file where the host has no range requests), in the wrap padding, which is the music too
-      el.src = blob ? `${blob}#t=${head}` : from;
+      el.src = blob ? `${blob}#t=${head}` : url;
       node = ctx.createMediaElementSource(el);
       gain = ctx.createGain();
       gain.gain.value = 0;
@@ -813,9 +880,9 @@ export class Sound {
       if (blob) URL.revokeObjectURL(blob);
       return null;
     }
-    const b = { idx, url: blob ? url : from, el, node, gain, blob, head, voice: null, req: null, aims: 0 };
+    const b = { idx, url, el, node, gain, blob, head, voice: null, req: null, aims: 0 };
     this._bridge = b;
-    if (!blob && !this._lite) this._share(url);
+    if (!blob) this._share(url);
     if (blob)
       el.addEventListener('loadedmetadata', () => {
         if (el.currentTime < head - 0.05 && !b.req) el.currentTime = head; // where the fragment isn't honoured
@@ -827,9 +894,6 @@ export class Sound {
     const ready = () => this._bridgeReady(b);
     for (const ev of ['playing', 'seeked', 'canplay', 'canplaythrough', 'timeupdate', 'progress']) el.addEventListener(ev, ready);
     el.addEventListener('error', () => this._cancelBridge(b));
-    el.addEventListener('waiting', () => {
-      if (b.voice && !b.blob && !this._lite) setTimeout(() => !b.freed && this._voice === b.voice && el.readyState < 3 && this._tooSlow(), 700);
-    });
     // streamed for longer than the piece: jump back by exactly one loop, inside the wrap padding
     el.addEventListener('timeupdate', () => {
       const loop = TRACKS[idx].seconds;
@@ -839,12 +903,10 @@ export class Sound {
   }
 
   _playBridge(b) {
-    const { url } = b;
     try {
       const p = b.el.play();
       if (p && p.catch)
         p.catch((e) => {
-          if (b.url !== url || (b.heldAt && e && e.name === 'AbortError')) return; // _tooSlow changed the file; or held
           this._cancelBridge(b);
           if (e && e.name === 'NotAllowedError') this._nextTap();
         });
@@ -875,7 +937,6 @@ export class Sound {
   // Line a streamed start up with the intro clock: seek a little ahead of it once the element knows
   // its length (then 'seeked' / 'playing' say when it is there).
   _aimBridge(b) {
-    if (this._lite) return; // plays from its beginning
     const el = b.el;
     if (el.readyState < 1) return; // the 'canplay' that follows calls _bridgeReady, which aims
     let lead = b.seekLead;
@@ -906,20 +967,8 @@ export class Sound {
     if (!this.running || !this._musicOn) return; // primed: waits for the context
     const req = b.req;
     if (!req && this._startReq) return; // _step aims it at the start first
-    if (this._lite && !b.blob && !b.heldAt && el.readyState >= 2 && this._ahead(el) < LITE_FIRST) {
-      b.heldAt = performance.now();
-      el.pause();
-      setTimeout(() => this._bridgeReady(b), LITE_HOLD_MS);
-      return;
-    }
-    if (b.heldAt && el.paused && !b.letGo) {
-      if (this._ahead(el) < LITE_FIRST && performance.now() - b.heldAt < LITE_HOLD_MS - 50) return;
-      b.letGo = true;
-      this._playBridge(b);
-      return;
-    }
     if (el.paused || el.seeking || el.readyState < 3) return;
-    if (req && !this._lite) {
+    if (req) {
       if (!b.aims) {
         this._aimBridge(b);
         return;
@@ -928,20 +977,24 @@ export class Sound {
       const off = mod(el.currentTime - b.head - this._wanted(b, req) + loop / 2, loop) - loop / 2;
       if (Math.abs(off) > DRIFT_MAX) {
         if (b.aims < 4) this._aimBridge(b);
-        else if (Math.abs(off) > 0.25) {
-          this._tooSlow(); // the data does not come fast enough to catch up with the clock ...
-          if (!this._lite) this._cancelBridge(b); // ... or no ranges here: the decoded loop will start
-        }
+        else if (Math.abs(off) > 0.25) this._cancelBridge(b); // too slow, or no ranges here: the decoded loop will start
         return;
       }
     }
+    this._goLive(b);
+  }
+
+  // The bridge sounds from now on: it is the voice.
+  _goLive(b) {
+    const { req, el, stream = null } = b;
     const t = this.ctx.currentTime;
     const old = this._voice;
+    const late = req && (stream ? stream.position() : this._wanted(b, req)) > 0.5; // joins in the middle: fade in
     b.req = null;
     if (req && this._startReq === req) this._startReq = null;
-    b.gain.gain.setTargetAtTime(1, t, req ? (!this._lite && this._wanted(b, req) > 0.5 ? 0.6 : 0.02) : BRIDGE_IN);
+    b.gain.gain.setTargetAtTime(1, t, req ? (late ? 0.6 : 0.02) : BRIDGE_IN);
     if (old) this._fadeOut(old, req ? 0.25 : XFADE_OUT);
-    b.voice = { idx: b.idx, el, gain: b.gain, bridge: b, buf: null };
+    b.voice = { idx: b.idx, el, stream, gain: b.gain, bridge: b, buf: null };
     this._voice = b.voice;
     this._good = b.idx;
     if (req) req.resolve(true);
@@ -963,6 +1016,11 @@ export class Sound {
     if (!b || b.freed) return;
     b.freed = true;
     if (this._bridge === b) this._bridge = null;
+    if (b.stream) {
+      b.stream.stop();
+      b.gain.disconnect();
+      return;
+    }
     try {
       b.el.pause();
       b.el.removeAttribute('src');
@@ -1060,10 +1118,13 @@ export class Sound {
     // browser's cache entry for the file, a bridge's range requests for it wait (cache lock). The
     // page keeps the finished file in the worker's cache itself (_keep) and looks there first.
     e.ranged = !url.includes('/sfx/');
-    const lite = e.ranged && this._lite; // piece by piece, when the stream leaves room (_body)
-    if (e.ranged) init.headers = { Range: lite ? `bytes=0-${LITE_CHUNK - 1}` : 'bytes=0-' };
+    // where there are short files: piece by piece, while the music has enough in hand (_body)
+    const shared = e.ranged && this.ext === 'm4a';
+    const ask = () => (init.headers = { Range: shared ? `bytes=0-${this._chunk(0) - 1}` : 'bytes=0-' });
+    if (e.ranged) ask();
     const net = async () => {
-      while (lite && !(this._voice && this._room()) && !(this._musicOn && !this._voice && !this._bridge && this._room())) await new Promise((r) => setTimeout(r, 500));
+      while (shared && !this._safe()) await new Promise((r) => setTimeout(r, 300));
+      if (shared) ask();
       return fetch(url, init).then((r) => (usable(r) ? r : null), () => null);
     };
     const res = e.ranged ? this._cached(url).then((hit) => (hit ? ((e.cached = true), hit) : net())) : net();
@@ -1133,6 +1194,7 @@ export class Sound {
         e.mark = { t: now, got };
       }
     }
+    let rate = 0;
     while (got < total) {
       // the stream starts first: no piece while its bridge is still on the way (up to 8 s)
       for (let w = 0; w < 80; w++) {
@@ -1140,8 +1202,9 @@ export class Sound {
         if (!b || b.url !== e.url || b.voice || b.freed) break;
         await new Promise((res) => setTimeout(res, 100));
       }
-      while (this._lite && !this._room()) await new Promise((res) => setTimeout(res, 500));
-      const q = await fetch(e.url, { headers: { Range: `bytes=${got}-${Math.min(total, got + (this._lite ? LITE_CHUNK : RANGE_CHUNK)) - 1}` }, signal: e.ctl ? e.ctl.signal : undefined });
+      while (!this._safe()) await new Promise((res) => setTimeout(res, 300));
+      const t = performance.now();
+      const q = await fetch(e.url, { headers: { Range: `bytes=${got}-${Math.min(total, got + this._chunk(rate)) - 1}` }, signal: e.ctl ? e.ctl.signal : undefined });
       if (q.status === 200) return q.arrayBuffer(); // no ranges here: this is the whole file
       if (q.status !== 206) return null;
       const b = new Uint8Array(await q.arrayBuffer());
@@ -1149,6 +1212,7 @@ export class Sound {
       parts.push(b);
       got += b.length;
       e.loaded = got;
+      rate = b.length / Math.max(0.02, (performance.now() - t) / 1000);
     }
     if (parts.length === 1 && parts[0].byteLength === parts[0].buffer.byteLength) return parts[0].buffer;
     const out = new Uint8Array(got);
@@ -1159,6 +1223,12 @@ export class Sound {
     }
     if (e.ranged && !e.cached) this._keep(e.url, out.buffer, r.headers.get('content-type'));
     return out.buffer;
+  }
+
+  // How much of the full file to ask for at once: about a second's worth, small on a slow line.
+  _chunk(rate) {
+    if (this._lite) return LITE_CHUNK;
+    return Math.round(Math.min(1024 * 1024, Math.max(RANGE_CHUNK, rate)));
   }
 
   // The service worker's cache for this build (sw.js: 'glt-' + the page's glt-build), or null.
