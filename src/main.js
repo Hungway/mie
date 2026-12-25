@@ -168,6 +168,16 @@ const lineFree = slowLine()
     ])
   : Promise.resolve();
 if (slowLine()) lineFree.then(loadMoreFonts);
+// The tap that turns the sound on does only that (owner): no firework, no pulse of the tree, and the
+// gesture hint stays, as it only shows after it. Only the first one: should the sound stay blocked,
+// later taps are ordinary ones. (Listens before unlock does, which may start the music at once.)
+let pressWhilePending = false;
+let soundTaps = 0;
+window.addEventListener('pointerdown', () => {
+  pressWhilePending = body.classList.contains('music-pending');
+  if (pressWhilePending) soundTaps++;
+}, { capture: true, passive: true });
+exp.tapAllowed = () => !(pressWhilePending && soundTaps === 1);
 GESTURES.forEach((type) => window.addEventListener(type, unlock, GESTURE_OPTS));
 sound.unlock(false);
 if (sound.running) startMusicOnce();
@@ -248,12 +258,9 @@ exp.on('introstart', () => {
   body.classList.remove('revealed', 'hint-off');
   resetLetter();
 });
-// a tap puts the gesture hint away, but not a tap made while the sound was still waiting
-// (that one turns the sound on, and the gesture hint only shows after it)
-let pressWhilePending = false;
-window.addEventListener('pointerdown', () => (pressWhilePending = body.classList.contains('music-pending')), { capture: true, passive: true });
+// (the tap that turned the sound on is no tap here, see tapAllowed; the hint only shows after it)
 exp.on('tap', () => {
-  if (!pressWhilePending) body.classList.add('hint-off');
+  body.classList.add('hint-off');
 });
 
 // ---------- fireworks: sound for every burst and fall, and the 三·二·一 show ----------

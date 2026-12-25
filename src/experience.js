@@ -907,6 +907,7 @@ export class Experience {
   }
 
   _tap(x, y) {
+    if (this.tapAllowed && !this.tapAllowed()) return; // the page took this tap for itself (main.js)
     const { w, h } = this.viewSize();
     const ndc = new THREE.Vector2((x / w) * 2 - 1, -(y / h) * 2 + 1);
     const ray = new THREE.Raycaster();
