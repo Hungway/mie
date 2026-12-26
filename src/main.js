@@ -159,6 +159,16 @@ let musicStarted = false;
 function musicPending(on) {
   body.classList.toggle('music-pending', on);
   $('hint').textContent = HINT;
+  hintClock();
+}
+// The gesture hint shows once per visit and for 10 s at most, fading in and out included (owner),
+// whether or not anything is touched; 重新生长 does not bring it back. The clock starts when it comes
+// into view: the scene revealed and the sound on.
+const HINT_MS = 10000 - 1200; // less the fade out (style.css .hint)
+let hintTimer = 0;
+function hintClock() {
+  if (hintTimer || !body.classList.contains('revealed') || body.classList.contains('music-pending')) return;
+  hintTimer = setTimeout(() => body.classList.add('hint-off'), HINT_MS);
 }
 function startMusicOnce() {
   if (musicStarted) return;
@@ -258,7 +268,11 @@ async function typeLetter(instant = false) {
 let revealSeq = 0;
 exp.on('reveal', () => {
   const k = revealSeq;
-  fontReady('600 40px "Noto Serif SC"', $('greeting').textContent).then(() => k === revealSeq && body.classList.add('revealed'));
+  fontReady('600 40px "Noto Serif SC"', $('greeting').textContent).then(() => {
+    if (k !== revealSeq) return;
+    body.classList.add('revealed');
+    hintClock();
+  });
 });
 registerWorker(Promise.all([new Promise((go) => exp.on('introdone', go)), lineFree])); // service worker for the next visit, after the intro (load.js)
 exp.on('introdone', () => {
@@ -267,7 +281,8 @@ exp.on('introdone', () => {
 });
 exp.on('introstart', () => {
   revealSeq++;
-  body.classList.remove('revealed', 'hint-off');
+  if (hintTimer) body.classList.add('hint-off'); // seen already
+  body.classList.remove('revealed');
   resetLetter();
 });
 // (the tap that turned the sound on is no tap here, see tapAllowed; the hint only shows after it)
@@ -1004,8 +1019,6 @@ $('btn-reset-text').addEventListener('click', () => {
 });
 // typing in the fields must not reach the scene's keyboard handling
 for (const el of [inTitle, inTo, inLetter]) el.addEventListener('keydown', (e) => e.stopPropagation());
-
-setTimeout(() => body.classList.add('hint-off'), 20000);
 
 if (exp.params.has('scatter')) {
   setScatter(true);
