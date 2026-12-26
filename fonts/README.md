@@ -9,9 +9,10 @@
 | 思源宋体 Noto Serif SC 400 | 只有竖排诗句和右下角小标题（固定文字） | `notoserif400-fixed.woff2`（4 KB） |
 
 - **first**：开场用默认文字时屏幕上出现的字：标题、印章、「设置」、信笺、底部提示和「点击屏幕开启声音」。`index.html` 预加载这几个文件（连同思源宋体 400 合计约 24 KB），`@font-face` 在 `fonts.css`。
-- **core**：页面平常会显示的其余的字（index.html、main.js、music-ui.js、themes.js、audio.js、starnames.js），加 ASCII。诊断和报错里的字归 common。core 到达之前，面板、曲目单和星名统一用一种系统字体（`body.fonts-late`），一个词里不会混两种字体。
+- **core**：页面平常会显示的其余的字（index.html、main.js、music-ui.js、themes.js、audio.js），加 ASCII。诊断和报错里的字归 common。core 到达之前，面板和曲目单统一用一种系统字体（`body.fonts-late`），一个词里不会混两种字体。
+- **stars**：只有星名（starnames.js）用到的字，只做文楷一份，排在最后下载；到之前星名用系统字体（`body.stars-late`）。
 - **common**：GB2312 一级字（3755 个常用字）里其余的字和常用中文标点，按码位切成 20 片。主人改过的标题、信笺里出现 core 以外的字时，浏览器只下载这些字所在的那几片。
-- core 和 common 的 `@font-face` 在 `fonts-more.css`，由 `src/load.js` 在页面脚本下载完以后才加进页面，不和首屏脚本抢带宽。三层的 `unicode-range` 互不重叠。
+- core 和 common 的 `@font-face` 在 `fonts-more.css`，由 `src/load.js` 在页面脚本下载完以后才加进页面，不和首屏脚本抢带宽。各层的 `unicode-range` 互不重叠（重叠的话 `document.fonts.load` 会把两份都下载）。
 - 一级字以外的生僻字退回系统字体（苹果上是楷体 / 宋体），和这两种字体风格接近。
 - first 和 core 用 `font-display: block`：字体没到时文字先隐藏一下，不会先显示系统字体再跳成书法字体。common 只在改过文字时才用到，用 `swap`。
 - 标题等字体就绪后才开始书写动画（`main.js` 的 reveal，最多等 5 秒）。

@@ -348,7 +348,8 @@ export const THEMES = {
     id: 'autumn',
     name: '层林尽染',
     vivid: true, // fireworks: every shell deals itself new hues
-    swatch: 'linear-gradient(135deg, #8fae4a 0%, #eab64a 34%, #ee8136 66%, #c8372a 100%)',
+    // the stops start at 18%: a circle cuts the corners off, and with them went the green
+    swatch: 'linear-gradient(135deg, #5a9f45 18%, #a3be4a 34%, #f3c94d 47%, #f0923f 64%, #d03c2c 84%)',
     palette: [
       [2.0, 1.3, 0.55],
       [0.8, 0.4, 0.16],
@@ -432,11 +433,11 @@ export const THEMES = {
       [2.5, 1.7, 0.6],
     ],
   },
-  // 五彩缤纷: the wood stays gold; the crown and the floor run through six colours (hues), the
+  // 花开千树 (florid; 「东风夜放花千树」): the wood stays gold; the crown and the floor run through six colours (hues), the
   // lanterns are vermilion, peach pink, gold to green, cream, lake blue and wisteria.
   florid: {
     id: 'florid',
-    name: '五彩缤纷',
+    name: '花开千树',
     vivid: true, // fireworks: every shell deals itself new hues
     swatch: 'conic-gradient(from 210deg, #f4798f, #f7a35c, #f5d36b, #7fd6a2, #74b8f2, #b596f0, #f4798f)',
     palette: [

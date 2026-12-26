@@ -26,13 +26,14 @@
 // Taps are judged per finger: a finger that comes up within TAP_MS and never strayed TAP_PX from
 // where it went down is a tap at its own place, however many other fingers are down (so several
 // fingers tapping together give several taps). A moving finger (turning, pinching) never taps.
-import { clamp } from './util.js';
+import { clamp, smoothstep } from './util.js';
 
 const PITCH_MAX = 0.75;
 const PITCH_KNEE = 0.1;
 const EL_DROP = 0.15; // how much lower than the knee the camera itself can go
 const PITCH_MIN = PITCH_KNEE - 1.3; // gaze lifted by about 1.15 rad (66°) at the bottom
 const PITCH_HOME = 0.15;
+const TOP_EL = [0.22, 0.68]; // elevations between which the camera draws back (topBack)
 const LOOK_RETURN_AFTER = 8;
 const LOCK_PX = 12; // travel before a drag is judged sideways or upright
 const LOCK_SURE_PX = 100; // until then a drag judged free may still turn out flat
@@ -70,6 +71,7 @@ export class Orbit {
     this.skyZoomable = false; // set by the page: looking up and no tree in the picture
     this.pinchSky = false; // the current pinch zooms the sky
     this.skyZoomStart = 1;
+    this.topBack = 0; // how much further back the camera stands when looking down (set by the page)
     this._wheel = { t: -Infinity, sky: false };
     this._bind();
   }
@@ -319,11 +321,15 @@ export class Orbit {
   }
 
   apply(camera, target) {
-    const ce = Math.cos(this.elevation);
+    const el = this.elevation;
+    const ce = Math.cos(el);
+    // Seen from above the crown would fill the picture and leave nowhere to drag without touching
+    // it: the camera draws back as it climbs, and comes in again on the way down.
+    const dist = this.distance * (1 + this.topBack * smoothstep(TOP_EL[0], TOP_EL[1], el));
     camera.position.set(
-      target.x + this.distance * ce * Math.sin(this.azimuth),
-      target.y + this.distance * Math.sin(this.elevation),
-      target.z + this.distance * ce * Math.cos(this.azimuth)
+      target.x + dist * ce * Math.sin(this.azimuth),
+      target.y + dist * Math.sin(el),
+      target.z + dist * ce * Math.cos(this.azimuth)
     );
     camera.lookAt(target);
     const look = this.look;

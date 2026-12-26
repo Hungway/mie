@@ -43,9 +43,16 @@ const COUNTDOWN_FONT = { family: 'Zhi Mang Xing', weight: 400, stack: '"Zhi Mang
 // 牡丹 peony (crisp ball), 菊 chrysanthemum (long tails), 柳 willow, 环 ring, 十字 crossette,
 // 闪烁 strobe, 锦冠 brocade, 棕榈 palm, 龙蛋 crackle, 土星 saturn (ball and ring), 千轮 senrin
 // (a cluster of small bursts popping one after another), 子母 multibreak (every star blooms
-// again), 马尾 horsetail (a fountain that falls like a horse's tail), 水母 jellyfish (a bright
-// dome with long soft tentacles hanging from its rim).
-export const FIREWORK_TYPES = ['peony', 'chrysanthemum', 'willow', 'ring', 'crossette', 'strobe', 'brocade', 'palm', 'crackle', 'saturn', 'senrin', 'multibreak', 'horsetail', 'jellyfish'];
+// again), 马尾 horsetail (a fountain that falls like a horse's tail), and three jellyfish: 水母
+// jellyfish (a bright dome with long soft tentacles hanging from its rim), 月水母 moonjelly (a wide
+// round bell with 99 in it, for 长长久久, and a short fringe) and 水母群 jellyswarm (a big one, two small).
+export const JELLIES = ['jellyfish', 'moonjelly', 'jellyswarm'];
+const OTHERS = ['peony', 'chrysanthemum', 'willow', 'ring', 'crossette', 'strobe', 'brocade', 'palm', 'crackle', 'saturn', 'senrin', 'multibreak', 'horsetail'];
+export const FIREWORK_TYPES = [...OTHERS, ...JELLIES];
+// Shells set off one by one (taps, and the far ones that go up by themselves): any ten in a row are
+// ten different kinds, three of them the jellyfish (the owner's wish: their partner loves them).
+const RUN = 10;
+const JELLY_AT = [0, 3, 6];
 
 // 鎏金灯火 (the default set): star colours, special looks and text colours come from themes.js.
 export const GILDED_PALETTE = THEMES.gilded.fireworks;
@@ -84,7 +91,7 @@ function textTone(colA, colB, warm) {
 }
 
 // shapes that read alike from afar: a shell avoids the previous one's group (_typeDeck)
-const LOOK = { peony: 0, saturn: 1, ring: 1, chrysanthemum: 2, brocade: 3, willow: 3, horsetail: 4, palm: 5, crossette: 6, multibreak: 6, senrin: 7, crackle: 7, strobe: 8, jellyfish: 9 };
+const LOOK = { peony: 0, saturn: 1, ring: 1, chrysanthemum: 2, brocade: 3, willow: 3, horsetail: 4, palm: 5, crossette: 6, multibreak: 6, senrin: 7, crackle: 7, strobe: 8, jellyfish: 9, moonjelly: 9, jellyswarm: 9 };
 // gilded defaults for fireworkTone (themes.js)
 const TONE = {
   willowHead: WILLOW_HEAD,
@@ -282,6 +289,22 @@ function toVec3(v, out) {
 
 function isCool(c) {
   return c[2] > c[0] * 0.92;
+}
+
+// The figure 9, t from 0 to 1 along its stroke at an even pace: the loop from its right side round,
+// then the tail down and in. About 0.4 wide and 0.76 high, centred.
+function nine(t) {
+  const R = 0.19;
+  const cy = 0.19;
+  const loop = 0.68; // the loop's share of the stroke
+  if (t < loop) {
+    const a = (t / loop) * Math.PI * 2;
+    return [Math.cos(a) * R, cy + Math.sin(a) * R];
+  }
+  const u = (t - loop) / (1 - loop);
+  const v = 1 - u;
+  // a curve from the loop's right side, straight down at first
+  return [v * v * R + 2 * u * v * R + u * u * -0.06, v * v * cy + 2 * u * v * -0.22 + u * u * -0.38];
 }
 
 function newSpec() {
@@ -755,8 +778,8 @@ export class Fireworks {
     // The script sets when, where and how big; the kinds are dealt anew for every show, so no two
     // shows are alike. The jellyfish (it needs its place), the crackling finale and salvos and
     // chains (one kind together) keep to the script's grouping.
-    const main = this._typeDeck(FIREWORK_TYPES.filter((t) => t !== 'jellyfish'));
-    const fill = this._typeDeck(FIREWORK_TYPES.filter((t) => t !== 'jellyfish' && t !== 'crackle'));
+    const main = this._typeDeck(OTHERS);
+    const fill = this._typeDeck(OTHERS.filter((t) => t !== 'crackle'));
     const kind = (it, deal) => (it[1] === 'jellyfish' || it[1].includes('+') ? it[1] : deal());
     for (const it of SHOW) {
       this._enqueue({ at: t0 + it[0], show: true, kind: 'shell', type: kind(it, main), u: it[2], v: it[3], d: it[4], scale: it[5], color: it[6] });
@@ -936,7 +959,7 @@ export class Fireworks {
     const ang = Math.atan2(this._fwd.z, this._fwd.x) + (r() - 0.5) * 1.9;
     const R = 35 + 25 * r();
     const to = new THREE.Vector3(Math.cos(ang) * R, 5.5 + 6 * r(), Math.sin(ang) * R);
-    const type = this._randomType();
+    const type = this._randomType(true);
     const scale = 0.55 + 0.25 * r();
     if (r() < 0.6) this.launch({ to, type, scale, gain: 0.7, ambient: true });
     else this.burst({ at: to, type, scale, gain: 0.7, ambient: true });
@@ -1225,23 +1248,54 @@ export class Fireworks {
     return [main, this._pickColor(main)];
   }
 
-  // A random shell type, dealt like cards: every type has its turn before one comes round again,
-  // and never one of the same look as the shell before it.
-  _randomType() {
-    return (this._types ||= this._typeDeck(FIREWORK_TYPES))();
+  // The kind of the next shell set off by itself (see RUN): the tapped ones and the far ones each
+  // have their own run, so what goes up in the distance never uses up a turn of the taps.
+  _randomType(far = false) {
+    return far ? (this._farRun ||= this._run())() : (this._tapRun ||= this._run())();
   }
+
+  // Deals the 13 other kinds like cards, but never one of the last six dealt (with the three
+  // jellyfish between them: ten in a row all differ), nor, if it can, the look of the shell before.
+  _run() {
+    const recent = [];
+    let deck = [];
+    let last = -1;
+    let n = 0;
+    let jelly = 0;
+    return () => {
+      if (JELLY_AT.includes(n++ % RUN)) {
+        last = LOOK.jellyfish;
+        return JELLIES[jelly++ % JELLIES.length];
+      }
+      const ok = (t) => !recent.includes(t);
+      if (!deck.some(ok)) deck.push(...this._shuffle(OTHERS));
+      let i = deck.findIndex((t) => ok(t) && LOOK[t] !== last);
+      if (i < 0) i = deck.findIndex(ok);
+      const t = deck.splice(i, 1)[0];
+      last = LOOK[t];
+      recent.push(t);
+      if (recent.length > RUN - JELLY_AT.length - 1) recent.shift();
+      return t;
+    };
+  }
+
+  _shuffle(list) {
+    const deck = list.slice();
+    for (let i = deck.length - 1; i > 0; i--) {
+      const j = Math.floor(this._rand() * (i + 1));
+      [deck[i], deck[j]] = [deck[j], deck[i]];
+    }
+    return deck;
+  }
+
+  // The show's kinds, dealt like cards: every type has its turn before one comes round again, and
+  // never one of the same look as the shell before it.
 
   _typeDeck(types) {
     let deck = [];
     let last = -1;
     return () => {
-      if (!deck.length) {
-        deck = types.slice();
-        for (let i = deck.length - 1; i > 0; i--) {
-          const j = Math.floor(this._rand() * (i + 1));
-          [deck[i], deck[j]] = [deck[j], deck[i]];
-        }
-      }
+      if (!deck.length) deck = this._shuffle(types);
       const i = deck.findIndex((t) => LOOK[t] !== last);
       const t = deck.splice(Math.max(0, i), 1)[0];
       last = LOOK[t];
@@ -1506,6 +1560,12 @@ export class Fireworks {
         break;
       case 'jellyfish':
         life = this._jellyfish(c);
+        break;
+      case 'moonjelly':
+        life = this._moonJelly(c);
+        break;
+      case 'jellyswarm':
+        life = this._jellySwarm(c);
         break;
       default:
         life = this._peony(c);
@@ -2206,6 +2266,124 @@ export class Fireworks {
     }
     this._flash(c, bell, 0.85);
     return life + cfg.period;
+  }
+
+  // 月水母 moon jelly: a wide round bell drawn by its rim and a few faint ribs, a short fringe that
+  // sways down all round, and in the bell, where a real one has its four rings, the number 99 (长长久久;
+  // four rings read as 88, which the owner did not want). The 99 always faces the viewer, upright.
+  _moonJelly(c) {
+    const r = this._rand;
+    const k = 2.5;
+    const R = 3.7 * c.scale;
+    const lf = Math.pow(c.scale, 0.2);
+    const [colA, colB] = c.colors;
+    const mix = (a, b, m) => a.map((v, i) => v + (b[i] - v) * m);
+    const bell = c.explicit || this._vivid ? mix(colA, this.tone.white, 0.45) : this.tone.jellyBell;
+    const rings = c.explicit || this._vivid ? mix(colB, this.tone.white, 0.1) : mix(this.tone.jellyTrail, this.tone.accent, 0.5);
+    // the bell's own frame: `n` points out of its top, leaning towards the viewer from above
+    const view = this._jView.set(c.x, c.y, c.z).sub(this._camPos).normalize();
+    const lean = (r() - 0.5) * 0.24;
+    const n = this._u.set(0, 1, 0).addScaledVector(view, -0.95).normalize();
+    const e1 = this._w.crossVectors(view, n).normalize();
+    n.applyAxisAngle(view, lean);
+    e1.applyAxisAngle(view, lean);
+    const e2 = this._jVel.crossVectors(n, e1).normalize();
+    const d = this._d;
+    let life = 0;
+    // one star of the bell: at (x, z) on its disc (1 = the rim), lifted h out of the top
+    const put = (x, z, h, col, gain, t, size, trail) => {
+      d.set(0, 0, 0).addScaledVector(e1, x).addScaledVector(e2, z).addScaledVector(n, h);
+      star(d, col, gain, t, size, trail);
+    };
+    const star = (d, col, gain, t, size, trail) => {
+      const len = d.length() || 1;
+      d.divideScalar(len);
+      const S = this._spec(c.t0);
+      this._place(S, c, d, len * R * k * (1 + 0.012 * this._normal()), k);
+      this._col(S, col, c.gain * gain);
+      S.life = t * lf;
+      S.n = trail ? 3 : 2;
+      S.trail = trail || 0.07;
+      S.size = size * c.sz;
+      S.gs = 0.16;
+      S.flick = 0.4;
+      this._emit(S);
+      life = Math.max(life, S.life);
+    };
+    const dome = (q) => 0.42 * (1 - q * q); // how far the bell rises at q of its radius
+    const nr = this._count(120, c);
+    for (let i = 0; i < nr; i++) {
+      const a = ((i + 0.3 * r()) / nr) * Math.PI * 2;
+      const q = 1 - 0.03 * r() + 0.025 * Math.cos(a * 16); // sixteen soft scallops
+      put(Math.cos(a) * q, Math.sin(a) * q, 0, bell, 1.05, 3.0 + 0.5 * r(), 0.052, 0.1);
+    }
+    // the ribs: faint lines from the rings out to the rim
+    const ribs = 16;
+    const per = Math.max(3, Math.round(6 * Math.min(1, c.density)));
+    for (let i = 0; i < ribs; i++) {
+      const a = (i / ribs) * Math.PI * 2;
+      for (let j = 0; j < per; j++) {
+        const q = 0.74 + (0.21 * (j + 0.5 * r())) / per;
+        put(Math.cos(a) * q, Math.sin(a) * q, dome(q), bell, 0.42, 2.4 + 0.5 * r(), 0.036);
+      }
+    }
+    // the 99, on the plane facing the viewer (x to the right, y up, 1 = the bell's radius)
+    const right = this._tmpA.crossVectors(view, this._tmpB.set(0, 1, 0)).normalize();
+    const up = this._tmpB.crossVectors(right, view).normalize();
+    const nq = this._count(46, c, 0.8);
+    for (const x0 of [-0.27, 0.27]) {
+      for (let i = 0; i < nq; i++) {
+        const [x, y] = nine((i + 0.5) / nq);
+        d.set(0, 0, 0).addScaledVector(right, x0 + x).addScaledVector(up, y);
+        star(d, rings, 1.25, 3.4 + 0.4 * r(), 0.052);
+      }
+    }
+    // the fringe: fine glitter that leaves the rim late and sinks
+    const nt = this._count(64, c);
+    const td = 0.7;
+    const ek = Math.exp(-k * td);
+    const cfg = { k: 1.6, speed: 0, head: rings, headGain: 0.7, residue: rings, life: [2.6 * lf, 3.4 * lf], sparks: 26, period: 2.0, size: 0.036, gs: 0.5, flick: 0.35, droop: 0.2, streak: { n: 12, trail: 1.7, size: 0.028, gain: 0.36, flick: 0.12 } };
+    const c2 = { ...c, t0: c.t0 + td, ivx: 0, ivy: 0, ivz: 0 };
+    const a1 = (1 - ek) / k;
+    const drop = (GRAVITY * 0.16 * (td - a1)) / k;
+    const v = this._tc;
+    for (let i = 0; i < nt; i++) {
+      const a = ((i + 0.5 * r()) / nt) * Math.PI * 2;
+      d.set(0, 0, 0).addScaledVector(e1, Math.cos(a)).addScaledVector(e2, Math.sin(a));
+      c2.x = c.x + d.x * R * k * a1;
+      c2.y = c.y + d.y * R * k * a1 - drop;
+      c2.z = c.z + d.z * R * k * a1;
+      v.copy(d).multiplyScalar(R * (0.12 + 0.14 * r()));
+      v.y -= R * (0.2 + 0.18 * r());
+      cfg.speed = v.length();
+      cfg.gs = 0.4 + 0.25 * r();
+      life = Math.max(life, td + this._glitterStar(c2, v.normalize(), cfg));
+    }
+    this._flash(c, bell, 0.85);
+    return life + cfg.period;
+  }
+
+  // 水母群: a big jellyfish and two little ones that open a moment later, beside and above it.
+  _jellySwarm(c) {
+    this._frame();
+    const side = this._rand() < 0.5 ? -1 : 1;
+    const R = 4.1 * c.scale;
+    let life = 0;
+    const [a, b] = c.colors;
+    [
+      [0, 0, 0, 0.74, 0.8],
+      [1.12, 0.52, 0.35, 0.42, 0.62],
+      [-0.98, 0.78, 0.65, 0.34, 0.58],
+    ].forEach(([x, y, late, s, thin], i) => {
+      if (this._vivid) this._varyTone(i === 1 ? [b, a] : [a, b]);
+      const one = { ...c, scale: c.scale * s, sz: Math.pow(c.scale * s, 0.3), t0: c.t0 + late, density: c.density * thin };
+      one.x += this._right.x * x * side * R;
+      one.y += y * R;
+      one.z += this._right.z * x * side * R;
+      if (c.explicit && i === 1) one.colors = [b, a];
+      life = Math.max(life, late + this._jellyfish(one));
+    });
+    return life;
   }
 
   // Dragon eggs: a slow gold shell whose stars all end in crackle pops.

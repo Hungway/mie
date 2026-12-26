@@ -1,7 +1,7 @@
 import { Experience } from './experience.js';
 import { THEMES, THEME_ORDER } from './themes.js';
 import { Sound, TRACKS } from './audio.js';
-import { panelFonts, fontReady, registerWorker, slowLine } from './load.js';
+import { panelFonts, starFonts, fontReady, registerWorker, slowLine } from './load.js';
 
 // start-up milestones for the watch in index.html (the fallback line and the ?diag readout)
 const mark = (name) => window.__gltDiag?.mark(name);
@@ -92,6 +92,8 @@ const PARTS = [
   ['showLetter', 'no-letter', 'tg-letter'],
 ];
 const applyParts = () => PARTS.forEach(([key, cls]) => body.classList.toggle(cls, !card[key]));
+// (小标题 is not on the page on an upright phone, and has no switch there, so it does not count)
+const allHidden = () => PARTS.every(([key, , id]) => !card[key] || getComputedStyle($(id)).display === 'none');
 
 function applyTitle() {
   const text = card.title.trim() || DEFAULT_CARD.title;
@@ -277,7 +279,7 @@ exp.on('tap', () => {
 const rnd = (a, b) => a + Math.random() * (b - a);
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
 const level = (d) => Math.min(1, Math.max(0.14, Math.pow(20 / Math.max(d, 1), 1.15)));
-const BIG_SHELLS = /willow|brocade|palm|chrysanthemum|text|horsetail|jellyfish/;
+const BIG_SHELLS = /willow|brocade|palm|chrysanthemum|text|horsetail|jelly/;
 // Event delays are seconds from now; sound reaches us a little after the light.
 const when = (e, d = 0) => Math.max(0, (e.delay || 0) + Math.min(d / 240, 0.5));
 // far shells sound duller as well as softer (air takes the top off)
@@ -299,6 +301,8 @@ const FALL = {
   brocade: { g: 0.85, at: 0.3, len: (l) => Math.min(l - 0.4, 4.2) },
   horsetail: { g: 0.9, at: 0.55, len: (l) => Math.min(l - 0.5, 4.4) },
   jellyfish: { g: 0.72, at: 0.6, len: (l) => Math.min(l - 0.8, 4.6) }, // 水母: the tentacles' soft fall
+  moonjelly: { g: 0.55, at: 0.6, len: (l) => Math.min(l - 0.8, 3.4) },
+  jellyswarm: { g: 0.72, at: 0.6, len: (l) => Math.min(l - 0.8, 4.6) },
   palm: { g: 0.6, at: 0.3, len: (l) => Math.min(l * 0.7, 3.0) },
   chrysanthemum: { g: 0.32, at: 0.3, len: () => 2.2 },
   peony: { g: 0.18, at: 0.25, len: () => 1.5 },
@@ -892,10 +896,17 @@ function fillFields() {
   inTitle.value = card.title;
   inTo.value = card.to;
   inLetter.value = card.lines.join('\n');
+  markParts();
+}
+function markParts() {
   for (const [key, , id] of PARTS) {
-    $(id).setAttribute('aria-pressed', String(card[key]));
-    $(id).textContent = card[key] ? '显示' : '隐藏';
+    const b = $(id);
+    b.setAttribute('aria-pressed', String(card[key]));
+    if (!b.closest('.show-row')) b.textContent = card[key] ? '显示' : '隐藏';
   }
+  const none = allHidden();
+  $('tg-all').setAttribute('aria-pressed', String(!none));
+  $('tg-all').textContent = none ? '显示全部' : '隐藏全部';
 }
 fillFields();
 inTitle.addEventListener('input', () => {
@@ -908,10 +919,19 @@ for (const [key, , id] of PARTS) {
     foldOnPhone();
     card[key] = !card[key];
     applyParts();
-    fillFields();
+    markParts();
     saveCard();
   });
 }
+// 隐藏全部: every text on the page at once (标题 副标题 小标题 信笺); then it reads 显示全部
+$('tg-all').addEventListener('click', () => {
+  const on = allHidden();
+  foldOnPhone();
+  for (const [key] of PARTS) card[key] = on;
+  applyParts();
+  markParts();
+  saveCard();
+});
 // 人影: the two under the tree (figures.js, loaded the first time they are shown). On until turned
 // off in the settings, and the choice is remembered; ?figures (?figures=0) shows (hides) them for
 // this visit.
@@ -923,7 +943,6 @@ let figuresLoading = null;
 const showFigures = (on) => {
   figuresWanted = on;
   tgFigures.setAttribute('aria-pressed', String(on));
-  tgFigures.textContent = on ? '显示' : '隐藏';
   if (figures) figures.setOn(on);
   else if (on && !figuresLoading) {
     figuresLoading = inTurn(() => import('./figures.js'))
@@ -955,7 +974,6 @@ const tgStars = $('tg-stars');
 const showStars = (on) => {
   exp.starNames.setOn(on);
   tgStars.setAttribute('aria-pressed', String(on));
-  tgStars.textContent = on ? '显示' : '隐藏';
 };
 showStars(store.get('glt.stars') !== '0' || params.has('stars'));
 tgStars.addEventListener('click', () => {
@@ -1053,4 +1071,5 @@ inTurn(() => {
   return queue && Promise.race([new Promise((go) => exp.on('fireworksready', go)), new Promise((go) => setTimeout(go, 15000))]);
 });
 if (slowLine()) inTurn(panelFonts);
+inTurn(starFonts).then(() => exp.starNames.measure());
 inTurn(() => import('./animals.js')).then(({ Animals }) => { exp.animals = new Animals(exp); }).catch(() => {});

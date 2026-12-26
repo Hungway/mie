@@ -9,7 +9,7 @@
 // ('dev'), the worker caches nothing and the browser handles every request itself.
 
 // <stamp>
-const VERSION = '25fb0c8d7d';
+const VERSION = '10d539db9f';
 const SHELL = [
   './',
   './favicon-32.png',
@@ -23,16 +23,17 @@ const SHELL = [
   './fonts/notoserif600-first.woff2',
   './fonts/wenkai-core.woff2',
   './fonts/wenkai-first.woff2',
+  './fonts/wenkai-stars.woff2',
   './fonts/zhimangxing-glyphs.woff2',
   './js/animals-5D6IHLPP.js',
-  './js/chunk-GRKWXWK7.js',
   './js/chunk-HW6MKEC7.js',
   './js/chunk-L3VXMA4A.js',
   './js/chunk-SNFFOUNI.js',
+  './js/chunk-T35KCSNW.js',
   './js/chunk-VMHGX5HB.js',
-  './js/figures-XOPBWMJA.js',
-  './js/fireworks-IWGH44MD.js',
-  './js/main-332AZ3ML.js',
+  './js/figures-N5K2B4RT.js',
+  './js/fireworks-ZAPNYWP4.js',
+  './js/main-YE4XUGX7.js',
   './js/music-ui-YTJEYCRC.js',
   './manifest.webmanifest',
   './music.css',

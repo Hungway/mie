@@ -59,12 +59,20 @@ export function loadMoreFonts() {
   return moreFonts;
 }
 
-// The panels, the music list and the star names use characters of the core file. Until it is in they
-// are set in one system font (body.fonts-late, style.css): never two fonts within a word.
+// The panels and the music list use characters of the core file, the star names also one of their own.
+// Until these are in they are set in one system font (body.fonts-late, body.stars-late, style.css):
+// never two fonts within a word.
 export function panelFonts() {
   return loadMoreFonts()
     .then(() => document.fonts.load('400 14px "LXGW WenKai"', '显示'))
     .then((faces) => faces.length && document.body.classList.remove('fonts-late'))
+    .catch(() => {});
+}
+
+export function starFonts() {
+  return panelFonts()
+    .then(() => document.fonts.load('400 12px "LXGW WenKai"', '氐'))
+    .then((faces) => faces.length && document.body.classList.remove('stars-late'))
     .catch(() => {});
 }
 
