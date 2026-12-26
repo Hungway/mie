@@ -72,6 +72,7 @@ export class Orbit {
     this.pinchSky = false; // the current pinch zooms the sky
     this.skyZoomStart = 1;
     this.topBack = 0; // how much further back the camera stands when looking down (set by the page)
+    this.topPinch = 0; // share of a pinch in taken back when looking down (set by the page)
     this._wheel = { t: -Infinity, sky: false };
     this._bind();
   }
@@ -325,7 +326,10 @@ export class Orbit {
     const ce = Math.cos(el);
     // Seen from above the crown would fill the picture and leave nowhere to drag without touching
     // it: the camera draws back as it climbs, and comes in again on the way down.
-    const dist = this.distance * (1 + this.topBack * smoothstep(TOP_EL[0], TOP_EL[1], el));
+    // topPinch: from up there a pinch in counts only in part, or a tree brought close would fill the
+    // screen again.
+    const up = smoothstep(TOP_EL[0], TOP_EL[1], el);
+    const dist = this.distance * (1 + this.topBack * up) + Math.max(0, this.baseDistance - this.distance) * this.topPinch * up;
     camera.position.set(
       target.x + dist * ce * Math.sin(this.azimuth),
       target.y + dist * Math.sin(el),

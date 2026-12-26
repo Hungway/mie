@@ -48,6 +48,9 @@ const WIDE_EL = [0.3, 0.6];
 // Looking down the camera also draws back by this much, so the crown leaves room to drag beside it
 // (on an upright phone the wider view does that already).
 const TOP_BACK = { wide: 0.38, portrait: 0 };
+// On an upright phone a tree pinched close shrinks as well when seen from above (owner): this share of
+// the pinch is taken back there, so at the closest pinch the crown spans about 2/3 of the width.
+const TOP_PINCH = { wide: 0, portrait: 0.65 };
 // Looking up with no tree in the picture, a pinch or the wheel zooms the sky (controls.js
 // skyZoom) between these fields of view (degrees): in, until the screen's shorter side spans
 // SKY_FOV[0] (an upright phone stops at about 26° tall, or it would see a 5° sliver); out, until
@@ -773,6 +776,7 @@ export class Experience {
     }
     this.portrait = aspect < 0.8;
     this.orbit.topBack = this.portrait ? TOP_BACK.portrait : TOP_BACK.wide;
+    this.orbit.topPinch = this.portrait ? TOP_PINCH.portrait : TOP_PINCH.wide;
   }
 
   setTheme(id) {
