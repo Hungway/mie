@@ -6,8 +6,10 @@
 // camera; the figure lines are one LineSegments in the scene. Both hide where the sky itself is
 // hidden (behind the galaxy floor, below the horizon unless seen past the floor's rim), step
 // aside from the crown, fade towards the edges of the view, and step back for the fireworks show.
+// Every name keeps one place in the sky and moves only with it (owner: a constellation's name that
+// slid along with the part in view could not be told apart from the sky, and hid where it was).
 // No two labels ever overlap, nor a label and the page's own texts: they are placed in the order of
-// the list (well known stars, figures, areas, less known stars), and one that finds no room waits
+// the list (figures, well known stars, areas, less known stars), and one that finds no room waits
 // unseen until the view moves or is zoomed in.
 //
 // URL: ?stars switches it on at load (stills).
@@ -149,8 +151,9 @@ export const AREAS = [
 // the page's own texts and buttons, which the labels keep clear of
 const PAGE_TEXTS = ['.title-block', '.poem', '#letter-to', '#letter-lines', '.top-right', '.brand', '.hint'];
 const PAD = 5; // px kept free around a label
-const ROWS = [20, -20, 40, -40]; // where else a centred name may go
 const HYST = 7; // ... and this much more before a label that had to go comes back
+
+const CLEAR = 0.05; // radians (about 60 px) of free sky a figure's name would like around it
 
 const NOWHERE = [0, 0, 0];
 const dirEq = (raH, dec) => eqToWorld(raH * 15, dec);
@@ -212,7 +215,7 @@ export class StarNames {
 
     // figure lines, each pulled back a little from its stars so the dots stay clear
     const dirs = [];
-    for (const [text, ra, de, minor] of NAMES) if (!minor) this.items.push({ text, d: dirEq(ra, de), kind: 'star' });
+    const named = NAMES.map(([, ra, de]) => new THREE.Vector3(...dirEq(ra, de)));
     for (const f of FIGURES) {
       const ds = f.stars.map(([ra, de]) => dirEq(ra, de));
       for (const [a, b] of f.lines) {
@@ -224,11 +227,12 @@ export class StarNames {
         const b1 = B.clone().lerp(A, gap / ang).normalize();
         dirs.push(a1.x, a1.y, a1.z, b1.x, b1.y, b1.z);
       }
-      this.items.push({ text: f.name, ds, dots: ds.map(() => [0, 0]), kind: 'figure' });
+      this.items.push({ text: f.name, d: f.at ? dirEq(...f.at) : figureSpot(ds, f.lines, named), kind: 'figure' });
     }
+    for (const [text, ra, de, minor] of NAMES) if (!minor) this.items.push({ text, d: dirEq(ra, de), kind: 'star' });
     for (const [text, sys, a, b] of AREAS) {
       const d = sys === 'gal' ? eqToWorld(...galToEq(a, b)) : dirEq(a, b);
-      this.items.push({ text, d, kind: 'area' });
+      this.items.push({ text, d, kind: 'area', below: sys === 'gal' ? 0 : 20 }); // px: a cluster or cloud stays clear
     }
     for (const [text, ra, de, minor] of NAMES) if (minor) this.items.push({ text, d: dirEq(ra, de), kind: 'star', minor });
     this._taken = []; // rectangles given away this frame: x0, y0, x1, y1
@@ -342,13 +346,13 @@ export class StarNames {
     for (const r of this._pageRects()) taken.push(r);
     const ease = dt > 0 ? 1 - Math.exp(-dt * 7) : 1;
     for (const it of this.items) {
-      const [a, x, y] = it.ds ? this._figureAt(it, cp, c, s, cam, w, h) : this._at(it.d, cp, c, s, cam, w, h);
+      const [a, x, y] = this._at(it.d, cp, c, s, cam, w, h);
       let op = a * this.alpha * (it.kind === 'figure' ? 0.66 : it.kind === 'area' ? 0.55 : it.minor ? 0.6 : 0.82);
       let x0 = 0;
       let y0 = 0;
       if (op >= 0.01) {
         it.w ||= it.el.offsetWidth || 60;
-        y0 = y - 6.5;
+        y0 = y - 6.5 + (it.below || 0);
         const pad = it.room > 0 ? PAD : PAD + HYST;
         const free = (l) => this._free(l - pad, y0 - pad, l + it.w + pad, y0 + 13 + pad);
         let ok;
@@ -364,20 +368,8 @@ export class StarNames {
           }
           x0 = at(it.left);
         } else {
-          // the others are centred on their place, or a line or two above or below it
-          x0 = x - it.w / 2;
-          const base = y0;
-          const onDot = () => it.dots?.some(([dx, dy]) => dx > x0 - 6 && dx < x0 + it.w + 6 && dy > y0 - 5 && dy < y0 + 18);
-          ok = false;
-          for (const dyPx of it.row ? [it.row, 0, ...ROWS] : [0, ...ROWS]) {
-            y0 = base + dyPx;
-            if (!free(x0) || onDot()) continue;
-            if (dyPx !== (it.row || 0)) it.room = 0;
-            it.row = dyPx;
-            ok = true;
-            break;
-          }
-          if (!ok) y0 = base + (it.row || 0);
+          x0 = x - it.w / 2; // the others are centred on their place
+          ok = free(x0);
         }
         if (ok) taken.push([x0, y0, x0 + it.w, y0 + 13]);
         it.room += ((ok ? 1 : 0) - it.room) * ease;
@@ -409,25 +401,6 @@ export class StarNames {
     const v = this._v.set(cp.x + dx * DIST, cp.y + dy * DIST, cp.z + dz * DIST).project(cam);
     if (v.z > 1 || Math.abs(v.x) > 1.2 || Math.abs(v.y) > 1.2) return NOWHERE;
     return [a * smooth(0.98, 1.18, crownMiss(cp, dx, dy, dz)), ((v.x + 1) / 2) * w, ((1 - v.y) / 2) * h];
-  }
-
-  // The same for a figure: the middle of its stars in view, each counting less towards the edge, so
-  // the name glides along as the figure comes in or goes out. It takes about two stars to show.
-  _figureAt(it, cp, c, s, cam, w, h) {
-    let sum = 0;
-    let x = 0;
-    let y = 0;
-    it.ds.forEach((d, i) => {
-      const [a, px, py] = this._at(d, cp, c, s, cam, w, h);
-      it.dots[i][0] = a > 0 ? px : -1e4;
-      it.dots[i][1] = py;
-      if (a <= 0) return;
-      const k = a * smooth(-10, 70, Math.min(px, w - px, py, h - py));
-      sum += k;
-      x += k * px;
-      y += k * py;
-    });
-    return sum > 0.6 ? [smooth(0.6, 1.6, sum), x / sum, y / sum] : NOWHERE;
   }
 
   _free(x0, y0, x1, y1) {
@@ -462,6 +435,35 @@ export class StarNames {
     const pass = Math.max(smooth(14, 18, r), this.exp.u.u_floorSee.value * 0.8 * smooth(7, 12.5, r));
     return pass * smooth(0.01, 0.06, -dy);
   }
+}
+
+// Where a figure's name goes: near the middle of its stars, at the spot clearest of them, of the
+// lines and of other named stars. A distance all round, since near the zenith the figure turns under
+// the upright name.
+function figureSpot(ds, lines, named) {
+  const stars = ds.map((d) => new THREE.Vector3(...d));
+  const mid = stars.reduce((m, v) => m.add(v), new THREE.Vector3()).normalize();
+  const reach = Math.max(...stars.map((v) => v.angleTo(mid)));
+  const marks = [...stars, ...named.filter((v) => v.angleTo(mid) < reach + CLEAR)];
+  for (const [a, b] of lines) for (let k = 1; k < 8; k++) marks.push(stars[a].clone().lerp(stars[b], k / 8).normalize());
+  const e1 = new THREE.Vector3(0, 1, 0).cross(mid).normalize();
+  const e2 = mid.clone().cross(e1);
+  const at = new THREE.Vector3();
+  let best = -Infinity;
+  let spot = mid;
+  for (let i = 0; i < 97; i++) {
+    const off = (0.55 * reach * Math.ceil(i / 16)) / 6;
+    const th = ((i % 16) * Math.PI) / 8;
+    at.copy(mid).addScaledVector(e1, off * Math.cos(th)).addScaledVector(e2, off * Math.sin(th)).normalize();
+    let near = CLEAR;
+    for (const v of marks) near = Math.min(near, v.angleTo(at));
+    const score = near / CLEAR - (0.6 * off) / reach;
+    if (score > best) {
+      best = score;
+      spot = at.clone();
+    }
+  }
+  return [spot.x, spot.y, spot.z];
 }
 
 // How close the camera ray along d passes to the crown's centre, in crown radii.
