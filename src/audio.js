@@ -96,6 +96,20 @@ const mod = (a, n) => ((a % n) + n) % n;
 const NOTHING = { state: 'missing', ok: Promise.resolve(false), bytes: Promise.resolve(null) };
 const WOKEN = Symbol('woken');
 
+// Default remains file playback. On-device synth activates only with ?synth (not ?synth=0) or on test.hungway.top.
+export function synthWanted() {
+  try {
+    const qs = new URLSearchParams(location.search);
+    if (qs.has('synth')) {
+      const v = (qs.get('synth') || '').trim().toLowerCase();
+      return v !== '0' && v !== 'false' && v !== 'off' && v !== 'no';
+    }
+    return location.hostname === 'test.hungway.top';
+  } catch {
+    return false;
+  }
+}
+
 function prefersAAC() {
   const a = document.createElement('audio');
   return typeof a.canPlayType === 'function' && a.canPlayType('audio/mp4; codecs="mp4a.40.2"') !== '';
@@ -198,7 +212,53 @@ export class Sound {
     this._paused = false; // pauseMusic(): the music stopped by request (lock screen, Now Playing)
     this._resumeAt = 0; // where it stopped (s into the loop)
     this._listeners = new Set(); // onMusicChange()
+    this._synthWanted = synthWanted();
+    this._synthActive = this._synthWanted && typeof Worker === 'function';
+    this._synthFailed = this._synthWanted && !this._synthActive;
+    this._synthFallbackReason = this._synthFailed ? '不支持 Worker' : '';
+    this._synthEngine = null;
+    this._synthThrottle = 1;
+    this._preloadWanted = false;
+    if (typeof document !== 'undefined' && document.addEventListener) {
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) return;
+        if (this.ctx && this._musicOn && !this._paused && this.ctx.state !== 'running') {
+          try {
+            const p = this.ctx.resume();
+            if (p && p.then) p.then(() => this._stateChanged(), () => {});
+          } catch {
+            /* ignore */
+          }
+        }
+        if (this._voice && this._voice.stream && this._voice.stream.onResume) this._voice.stream.onResume();
+      });
+    }
     if (!defer) this.load();
+  }
+
+  // Diagnostic snapshot for ?diag (short Chinese fields built in diag.js).
+  get synthDiag() {
+    const d = this._synthEngine ? this._synthEngine.diag() : null;
+    const mode = this._synthActive ? 'synth' : this._synthFailed ? 'fallback' : 'file';
+    const v = this._voice;
+    const streamAhead = v && v.stream && v.bridge && v.bridge.synth ? v.stream.ahead() : null;
+    const bufferedSec = d ? (d.done ? d.trackSec : streamAhead != null && Number.isFinite(streamAhead) ? streamAhead : d.bufferedSec) : null;
+    return {
+      wanted: this._synthWanted,
+      active: this._synthActive,
+      mode,
+      trackId: TRACKS[this._track]?.id || '',
+      avgSpeed: d ? d.avgSpeed : null,
+      worstSpeed: d ? d.worstSpeed : null,
+      ttfsMs: d ? d.ttfsMs : null,
+      bufferedSec,
+      renderedSec: d ? d.renderedSec : null,
+      done: !!(d && d.done),
+      trackSec: TRACKS[this._track]?.seconds || 0,
+      underruns: d ? d.underruns : 0,
+      fallback: this._synthFailed,
+      fallbackReason: this._synthFallbackReason || (d ? d.fallbackReason : ''),
+    };
   }
 
   // Start downloading: the chosen piece, the effects a tapped shell needs, and (once the piece is
@@ -207,7 +267,32 @@ export class Sound {
     if (this._loading) return;
     this._loading = true;
     if (this._slow()) this._goLite();
-    this._opening = this._open(this._track).then(() => {
+    if (this._synthActive) {
+      this._opening = this._initSynth().then((ok) => {
+        if (!ok) return this._startFileOpening();
+        if (this._lite) return this._loadInTurn();
+        const later = () => {
+          if (this._laterFx) return;
+          this._laterFx = true;
+          for (const name of EFFECTS_LATER) this.want(name);
+        };
+        setTimeout(later, LATER_CAP_MS);
+        // Let worker.js (~40 KB) finish before fetching SFX on slow lines.
+        this._synthEngine.waitFirst(TRACKS[this._track].id, 6000).then(() => {
+          for (const name of EFFECTS) this._get(this._fxUrl(name));
+          if (this.ctx) for (const name of EFFECTS) this._fxBuffer(name);
+          setTimeout(later, 1500);
+        });
+      });
+      this._kick();
+      return;
+    }
+    this._opening = this._startFileOpening();
+    this._kick();
+  }
+
+  _startFileOpening() {
+    return this._open(this._track).then(() => {
       if (this._lite) return this._loadInTurn();
       const later = () => {
         if (this._laterFx) return;
@@ -219,7 +304,55 @@ export class Sound {
       for (const name of EFFECTS) this._get(this._fxUrl(name));
       if (this.ctx) for (const name of EFFECTS) this._fxBuffer(name);
     });
+  }
+
+  async _initSynth() {
+    if (!this._synthActive) return false;
+    if (this._synthEngine) return !this._synthEngine.failed;
+    try {
+      const { SynthEngine } = await import('./synth/player.js');
+      if (!this._synthActive) return false;
+      this._synthEngine = new SynthEngine({
+        throttle: this._synthThrottle,
+        onfallback: (reason) => this._fallbackToFiles(reason),
+      });
+      if (this._synthEngine.failed) return false;
+      this._synthEngine.ensureTrack(TRACKS[this._track].id);
+      return true;
+    } catch {
+      this._fallbackToFiles('加载渲染模块失败');
+      return false;
+    }
+  }
+
+  _fallbackToFiles(reason) {
+    if (!this._synthActive) return;
+    this._synthActive = false;
+    this._synthFailed = true;
+    this._synthFallbackReason = reason || '现场渲染不可用';
+    const b = this._bridge;
+    if (b && b.synth && !b.voice) this._freeBridge(b);
+    const v = this._voice;
+    let resumePos = 0;
+    if (v && v.bridge && v.bridge.synth) {
+      if (v.stream && v.stream.playing) {
+        resumePos = v.stream.position();
+      } else {
+        this._voice = null;
+        this._freeBridge(v.bridge);
+      }
+    }
+    if (this._musicOn && !this._paused && !this._startReq) {
+      this._startReq = {
+        t0: performance.now() - resumePos * 1000,
+        fromStart: resumePos < 0.2,
+        resolve() {},
+      };
+    }
+    if (this._loading) this._opening = this._startFileOpening();
+    if (this._preloadWanted) this.preloadRest();
     this._kick();
+    this._changed();
   }
 
   // The first short files of the piece, before anything else; none when an earlier visit kept the full file.
@@ -233,6 +366,11 @@ export class Sound {
   async first(ms, n = 1) {
     const until = performance.now() + ms;
     while (performance.now() < until) {
+      if (this._synthActive) {
+        if (this._synthEngine && this._synthEngine.hasFirst(TRACKS[this._track].id)) return;
+        await new Promise((r) => setTimeout(r, 60));
+        continue;
+      }
       const P = this._pieces(this._track);
       const full = this._files.get(this._trackUrl(this._track));
       if (!P || (P.bytes[0] && P.bytes[n - 1]) || (full && full.buf)) return;
@@ -244,6 +382,7 @@ export class Sound {
   async spare(ms) {
     const until = performance.now() + ms;
     const need = () => {
+      if (this._synthActive) return !(this._synthEngine && this._synthEngine.hasFirst(TRACKS[this._track].id));
       const b = this._voice ? this._voice.bridge : this._bridge;
       return b && b.stream && b.stream.ahead() < SPARE;
     };
@@ -292,6 +431,7 @@ export class Sound {
 
   // Has the music enough in hand for a download that may take a while? (The full file asks on any line.)
   _safe() {
+    if (this._synthActive) return !!(this._synthEngine && this._synthEngine.hasFirst(TRACKS[this._track].id));
     if (!this._musicOn || !this.running) return true;
     const b = this._voice ? this._voice.bridge : this._bridge;
     if (this._voice && !b) return true; // the decoded loop plays
@@ -307,6 +447,11 @@ export class Sound {
   // Resolves when the music needs the line no more for a good while, or the decoded loop plays.
   async lineFree() {
     for (;;) {
+      if (this._synthActive) {
+        if (this._synthEngine && this._synthEngine.hasFirst(TRACKS[this._track].id)) return;
+        await new Promise((r) => setTimeout(r, 200));
+        continue;
+      }
       const v = this._voice;
       if (v && (v.stream ? v.stream.ahead() > 40 : !v.el || v.bridge.blob)) return;
       await new Promise((r) => setTimeout(r, 500));
@@ -461,9 +606,11 @@ export class Sound {
     if (v && this.ctx) {
       this._resumeAt = v.el ? Math.max(0, v.el.currentTime - v.bridge.head) : this._position(v);
       if (v.buf) this._spare = { idx: v.idx, buf: v.buf };
+      if (this._bridge && this._bridge.voice === v) this._bridge = null;
       this._fadeOut(v, 0.08);
       this._voice = null;
     }
+    if (this._synthEngine) this._synthEngine.setPlaying(false);
     this._kick();
     this._changed();
   }
@@ -523,6 +670,7 @@ export class Sound {
     const p = new Promise((resolve) => {
       this._waiters.push({ idx, resolve });
     });
+    if (this._synthActive && this._synthEngine) this._synthEngine.ensureTrack(TRACKS[idx].id);
     this._startBridge(idx); // synchronously: iOS only lets an <audio> element start inside the tap
     this._kick();
     return p;
@@ -531,6 +679,7 @@ export class Sound {
   trackStatus(i) {
     const idx = this._index(i);
     if (idx < 0) return Promise.resolve('missing');
+    if (this._synthActive) return Promise.resolve('ready');
     return this._exists(this._trackUrl(idx)).then((ok) => (ok ? 'ready' : 'missing'));
   }
 
@@ -585,10 +734,31 @@ export class Sound {
   async _step() {
     if (!this._loading) return true; // load() kicks again
     const idx = this._track;
-    const url = this._trackUrl(idx);
-    if (this._isMissing(url)) return this._missing(idx);
     const live = this._musicOn && this.running;
     const v = this._voice;
+    if (this._synthActive) {
+      if ((await this._waitFor(this._opening)) === WOKEN || idx !== this._track) return false;
+      if (!this._synthActive || !this._synthEngine) return false; // fell back to files
+      this._synthEngine.ensureTrack(TRACKS[idx].id);
+      if (!live) {
+        await this._waitFor(this._synthEngine.waitFirst(TRACKS[idx].id, 10000));
+        if (idx !== this._track || !this._synthActive) return false;
+        this._settle(idx, true);
+        return true;
+      }
+      if (v && v.idx === idx && v.bridge && v.bridge.synth && !this._startReq) {
+        this._settle(idx, true);
+        return true;
+      }
+      if (this._startReq && this.ctx.currentTime < CLOCK_SETTLE) {
+        await new Promise((r) => setTimeout(r, 15));
+        return false;
+      }
+      this._startSynthStream(idx, this._startReq);
+      return true;
+    }
+    const url = this._trackUrl(idx);
+    if (this._isMissing(url)) return this._missing(idx);
     if (v && v.idx === idx && !v.bridge && !(live && this._startReq)) {
       this._settle(idx, true);
       return true;
@@ -790,7 +960,13 @@ export class Sound {
   // it's ready.
   _startBridge(idx, req = null) {
     if (!this.ctx || !this._loading) return;
+    if (this._synthActive) {
+      if (!this._synthEngine || !this.running || !this._musicOn || (this._startReq && !req)) return;
+      this._startSynthStream(idx, req);
+      return;
+    }
     let b = this._bridge;
+    if (b && b.voice && b.voice !== this._voice) b = null; // fading out, not the live bridge
     if (b && b.idx !== idx) {
       this._cancelBridge();
       b = null;
@@ -844,10 +1020,54 @@ export class Sound {
     return undefined;
   }
 
+  _startSynthStream(idx, req) {
+    const engine = this._synthEngine;
+    if (!engine || !this.ctx || !this._synthActive) return;
+    let b = this._bridge;
+    if (b && b.voice && b.voice !== this._voice) b = null; // fading out, not the live bridge
+    if (b && b.idx !== idx) {
+      this._cancelBridge();
+      b = null;
+    }
+    if (b && b.synth && (b.voice || b.req === req || (!req && !b.req))) return;
+    if (b && b.synth && !b.voice) {
+      this._cancelBridge();
+      b = null;
+    }
+    const { ctx } = this;
+    const gain = ctx.createGain();
+    gain.gain.value = 0;
+    gain.connect(this._musicBus);
+    b = { idx, url: null, el: null, stream: null, node: null, gain, blob: null, head: 0, voice: null, req, synth: true };
+    this._bridge = b;
+    const id = TRACKS[idx].id;
+    const loop = TRACKS[idx].seconds;
+    const t = performance.now();
+    const from = (ahead) => {
+      if (!req || req.fromStart) return 0;
+      const pos = this._wanted(b, req, ahead);
+      const avail = engine.availableFrom(id, pos);
+      return avail >= 0.6 || performance.now() - t < CATCH_UP_MS ? pos : 0;
+    };
+    b.stream = engine.createStream(ctx, gain, id, loop, {
+      from,
+      onstart: () => {
+        if (this._bridge === b && !b.voice && !b.freed) this._goLive(b);
+      },
+      ondry: () => {},
+      onfail: (reason) => {
+        if (this._voice && this._voice.bridge === b) this._voice = null;
+        b.voice = null;
+        this._freeBridge(b);
+        this._fallbackToFiles(reason);
+      },
+    });
+  }
+
   // Inside a tap, before the context runs: an element that has started inside a gesture may play
   // later too (iOS), so the first piece's bridge is made and started now, silent (from memory or streamed).
   _primeBridge() {
-    if (!this._loading || this._voice || this._bridge || this._decoded(this._track)) return;
+    if (this._synthActive || !this._loading || this._voice || this._bridge || this._decoded(this._track)) return;
     // (bytes already here, from the cache: the bridge plays them from memory while they decode)
     const f = this._files.get(this._trackUrl(this._track));
     if (!(f && f.buf) && this._pieces(this._track)) return; // the short files need no element
@@ -1044,7 +1264,8 @@ export class Sound {
   // first: the preload stops its download and comes back to it later. Whole-file GETs, so a service
   // worker or the HTTP cache can keep them for the next visit; the bytes stay here for this one.
   preloadRest() {
-    if (this._preload || this._lite) return;
+    this._preloadWanted = true;
+    if (this._synthActive || this._preload || this._lite) return;
     try {
       if (navigator.connection && navigator.connection.saveData) return;
     } catch {

@@ -480,6 +480,33 @@
     }
     return rows;
   }
+  function musicInfo() {
+    try {
+      var s = window.__sound;
+      if (!s || !s.synthDiag) return [['现场渲染', '未初始化']];
+      var d = s.synthDiag;
+      var modeText = d.active ? '是' : d.fallback ? '否（已退回文件）' : '否（文件播放）';
+      var speedText = d.avgSpeed != null
+        ? d.avgSpeed.toFixed(1) + 'x' + (d.worstSpeed != null ? '（最慢 ' + d.worstSpeed.toFixed(1) + 'x）' : '')
+        : '—';
+      var ttfsText = d.ttfsMs != null ? (d.ttfsMs / 1000).toFixed(2) + ' 秒' : '—';
+      var bufText = '—';
+      if (d.done) bufText = '全曲已缓存（' + Math.round(d.trackSec || 0) + ' 秒）';
+      else if (d.bufferedSec != null && (d.active || d.fallback)) bufText = d.bufferedSec.toFixed(1) + ' 秒';
+      var cutText = d.underruns > 0 ? '✗ ' + d.underruns + ' 次' : '无';
+      var fbText = d.fallback ? '✗ 是' + (d.fallbackReason ? '（' + d.fallbackReason + '）' : '') : '否';
+      return [
+        ['现场渲染', modeText],
+        ['渲染倍速', speedText],
+        ['首段出声', ttfsText],
+        ['已攒时长', bufText],
+        ['播放中断', cutText],
+        ['退回文件', fbText],
+      ];
+    } catch (e) {
+      return [['配乐', 'probe threw: ' + e]];
+    }
+  }
   var COLORS = { error: '#ff8a70', rejection: '#ff8a70', load: '#ff8a70', fail: '#ff8a70', warn: '#ffd27a', mark: '#8fd6a0' };
   function render() {
     if (!box || !open) return;
@@ -501,7 +528,7 @@
     var ev = D.events || [];
     var html;
     try {
-      html = table('摘要', summary(ev)) + table('启动', sceneInfo()) + table('网络与缓存', netInfo()) + table('浏览器', staticRows.browser) + table('WebGL', staticRows.gl);
+      html = table('摘要', summary(ev)) + table('配乐', musicInfo()) + table('启动', sceneInfo()) + table('网络与缓存', netInfo()) + table('浏览器', staticRows.browser) + table('WebGL', staticRows.gl);
     } catch (e) {
       html = '<div style="color:#ff9c7a">readout failed: ' + esc(String(e)) + '</div>';
     }
